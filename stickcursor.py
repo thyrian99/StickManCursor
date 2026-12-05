@@ -1189,7 +1189,7 @@ class Stick:
                 cv.create_oval(fx - fr, fy - fr, fx + fr, fy + fr, fill=ORANGE, outline=DARK, width=max(1.0, 0.7 * s))
 
         for pr in self.props:
-            if pr[0] not in BACK_PROPS:
+            if pr[0] not in BACK_PROPS and pr[0] not in MID_PROPS:     # mid props were drawn with the figure
                 prop(pr)
 
         for q in self.particles:
