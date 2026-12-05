@@ -54,6 +54,22 @@ restored on exit via `SPI_SETCURSORS` (and logging off always resets it).
 
 Limits: apps that draw their own custom cursors show the default pose; fullscreen games that hide the cursor hide him too.
 
+## On your website
+
+`web/stickman.js` is the same little guy for web pages: one file, no dependencies. Copy it next to your pages and add one line before `</body>`:
+
+```html
+<script src="stickman.js" defer></script>
+```
+
+- The edges of the browser window are his screen edges: he bonks into the top, left and right, and swims along the bottom.
+- Poses follow the CSS `cursor` of whatever is under the pointer (links, text, `wait`, `not-allowed`, resize handles, `help`, `crosshair`, `move`), plus clicks, drags, scrolling and Ctrl+scroll.
+- He stays out of the way on touch screens and when the visitor has asked for reduced motion.
+- Options on the script tag: `data-scale="1.6"` (bigger), `data-keep-cursor="true"` (keep the normal pointer too), `data-reduced-motion="ignore"`.
+- From script: `StickMan.stop()`, `StickMan.start()`, `StickMan.busy(true)` (hamster wheel while you load something).
+
+Open `web/index.html` for a demo page with something to hover for every pose.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
