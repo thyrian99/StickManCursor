@@ -1,6 +1,8 @@
-# StickCursor
+# StickManCursor
 
 An orange stick figure that *is* your mouse cursor on Windows. Pure Python stdlib (tkinter + ctypes).
+
+![Every pose, live (gallery.bat)](docs/gallery.png)
 
 | Run | |
 |---|---|
@@ -51,3 +53,7 @@ another monitor doesn't). The real pointer is swapped for a 5 px dot (`SetSystem
 restored on exit via `SPI_SETCURSORS` (and logging off always resets it).
 
 Limits: apps that draw their own custom cursors show the default pose; fullscreen games that hide the cursor hide him too.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

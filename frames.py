@@ -1,4 +1,4 @@
-"""Frame-by-frame viewer for StickCursor poses, for reviewing animation details.
+"""Frame-by-frame viewer for StickManCursor poses, for reviewing animation details.
 
     py frames.py            fire-pole slide (scroll down), 16 numbered frames per turn
     py frames.py 24         same, 24 frames per turn
@@ -33,7 +33,7 @@ def main():
     bw = int(260 * k)
     W, H = max(cols * cw, bw * 2), int(330 * k) + rows * ch
     root = tk.Tk()
-    root.title("StickCursor frames: fire-pole slide")
+    root.title("StickManCursor frames: fire-pole slide")
     cv = tk.Canvas(root, width=W, height=H, bg="#efe9e1", highlightthickness=0)
     cv.pack()
     frames = [(i, 2 * math.pi * i / n) for i in range(n)]

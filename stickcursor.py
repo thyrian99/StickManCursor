@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StickCursor - an orange stick figure that *is* your mouse cursor (Windows).
+"""StickManCursor - an orange stick figure that *is* your mouse cursor (Windows).
 
     pythonw stickcursor.py            run the cursor overlay   (Ctrl+Alt+Q quits)
     python  stickcursor.py --gallery  window that plays every pose side by side
@@ -1287,7 +1287,7 @@ def run_overlay(scale, keep_pointer):
     kernel32.CreateMutexW.restype = wt.HANDLE
     kernel32.CreateMutexW(None, False, "Local\\StickCursorSingleton")
     if ctypes.get_last_error() == 183:          # ERROR_ALREADY_EXISTS
-        print("StickCursor is already running.")
+        print("StickManCursor is already running.")
         return
 
     s = scale * dpi_scale()
@@ -1762,6 +1762,37 @@ def gallery_demos():
     ]
 
 
+def draw_folder(cv, L, T, R, B, s):
+    """A fake desktop icon for the carry demo."""
+    w, h = R - L, B - T
+    cv.create_polygon(L, T + 0.1 * h, L + 0.4 * w, T + 0.1 * h, L + 0.5 * w, T + 0.24 * h, R, T + 0.24 * h,
+                      R, B, L, B, fill="#d9a531", outline="#6b4c0c")
+    cv.create_rectangle(L, T + 0.34 * h, R, B, fill=FOLDER, outline="#6b4c0c")
+    cv.create_text((L + R) / 2, B + 7 * s, text="Stuff", font=("Segoe UI", -int(8 * s)), fill="#888")
+
+
+def draw_backdrop(cv, inp, key, icon_at, x0, y0, cw, ch, s):
+    """Dashed screen edges and the carried desktop icon behind a demo cell."""
+    for e, v in inp.get("walls", {}).items():
+        if e in ("left", "right"):
+            cv.create_line(v, y0, v, y0 + ch - 18 * s, fill="#77778a", dash=(4, 3), width=2)
+        else:
+            cv.create_line(x0, v, x0 + cw, v, fill="#77778a", dash=(4, 3), width=2)
+    if "grab" in inp:
+        g = inp["grab"]
+        if inp["lmb"] or key not in icon_at:
+            icon_at[key] = (inp["x"], inp["y"])
+        ix, iy = icon_at[key]
+        draw_folder(cv, ix + g[0], iy + g[1], ix + g[2], iy + g[3], s)
+
+
+def draw_dot(cv, st, s):
+    """The real pointer position, unless this pose hides it."""
+    if not st.hide_dot:
+        r = 2 * s
+        cv.create_oval(st.x - r, st.y - r, st.x + r, st.y + r, fill="black", outline="white")
+
+
 def run_gallery(scale):
     s = scale * dpi_scale()
     demos = gallery_demos()
@@ -1769,18 +1800,11 @@ def run_gallery(scale):
     rows = math.ceil(len(demos) / cols)
     cw, ch, top = int(150 * s), int(122 * s), int(34 * s)
     root = tk.Tk()
-    root.title("StickCursor: pose gallery")
+    root.title("StickManCursor: pose gallery")
     cv = tk.Canvas(root, width=cols * cw, height=rows * ch + top, bg="#141418", highlightthickness=0)
     cv.pack()
     sticks = [Stick(s, **kw) for _, _, kw in demos]
     icon_at = {}                                   # fake desktop icon per carry cell
-
-    def folder(L, T, R, B):
-        w, h = R - L, B - T
-        cv.create_polygon(L, T + 0.1 * h, L + 0.4 * w, T + 0.1 * h, L + 0.5 * w, T + 0.24 * h, R, T + 0.24 * h,
-                          R, B, L, B, fill="#d9a531", outline="#6b4c0c")
-        cv.create_rectangle(L, T + 0.34 * h, R, B, fill=FOLDER, outline="#6b4c0c")
-        cv.create_text((L + R) / 2, B + 7 * s, text="Stuff", font=("Segoe UI", -int(8 * s)), fill="#888")
     t0 = last = time.perf_counter()
 
     def tick():
@@ -1790,7 +1814,7 @@ def run_gallery(scale):
         last = now
         T = now - t0
         cv.delete("all")
-        outlined_text(cv, cols * cw / 2, top / 2, "StickCursor  -  every pose, live", 15 * s)
+        outlined_text(cv, cols * cw / 2, top / 2, "StickManCursor  -  every pose, live", 15 * s)
         cells = []
         for i, ((label, script, _), st) in enumerate(zip(demos, sticks)):
             col, row = i % cols, i // cols
@@ -1799,22 +1823,11 @@ def run_gallery(scale):
             cv.create_rectangle(x0, y0, x0 + cw, y0 + ch, fill="#efe9e1" if light else "#22222a", outline="")
             cells.append((x0, y0, light, label))
             inp = script(T, dt, x0 + cw / 2, y0 + ch / 2 - 8 * s, s)
-            for e, v in inp.get("walls", {}).items():
-                if e in ("left", "right"):
-                    cv.create_line(v, y0, v, y0 + ch - 18 * s, fill="#77778a", dash=(4, 3), width=2)
-                else:
-                    cv.create_line(x0, v, x0 + cw, v, fill="#77778a", dash=(4, 3), width=2)
-            if "grab" in inp:
-                g = inp["grab"]
-                if inp["lmb"] or i not in icon_at:
-                    icon_at[i] = (inp["x"], inp["y"])
-                folder(icon_at[i][0] + g[0], icon_at[i][1] + g[1], icon_at[i][0] + g[2], icon_at[i][1] + g[3])
+            draw_backdrop(cv, inp, i, icon_at, x0, y0, cw, ch, s)
             st.update(dt, **inp)
         for st in sticks:
             st.render(cv)
-            if not st.hide_dot:
-                r = 2 * s
-                cv.create_oval(st.x - r, st.y - r, st.x + r, st.y + r, fill="black", outline="white")
+            draw_dot(cv, st, s)
         for x0, y0, light, label in cells:
             cv.create_text(x0 + cw / 2, y0 + ch - 9 * s, text=label, font=("Segoe UI", -int(10 * s)),
                            fill="#444" if light else "#bbb")
