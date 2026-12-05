@@ -132,7 +132,8 @@ SHAPE_STATE = {
 }
 # states where the precision dot is hidden: the figure alone marks the spot
 NO_DOT_STATES = {"climb", "slide", "pencil", "hamster", "mime", "panic", "stand", "tap", "sit", "sleep"}
-BACK_PROPS = {"wheel", "pole", "pencil", "nosign", "cross"}
+BACK_PROPS = {"wheel", "pole", "nosign", "cross"}
+MID_PROPS = {"pencil"}          # drawn between the back arm and the rest of him (he holds it from behind)
 
 
 # ------------------------------------------------------------------ the little guy
@@ -1156,7 +1157,14 @@ class Stick:
                 self.draw_eyes(cv, hc)
 
         wrap = next((pr for pr in self.props if pr[0] == "pole_wrap"), None)
-        if wrap and self.slide_z:     # split every bone where it passes the pole: back part, pole, front part
+        mid = [pr for pr in self.props if pr[0] in MID_PROPS]
+        if mid:                       # back arm, then the prop over its hand, then the rest of him
+            back_arm = (("sh", "e2"), ("e2", "h2"))
+            figure([(p[a], p[b]) for a, b in back_arm], False)
+            for pr in mid:
+                prop(pr)
+            figure([(p[a], p[b]) for a, b in core + limbs if (a, b) not in back_arm], True)
+        elif wrap and self.slide_z:     # split every bone where it passes the pole: back part, pole, front part
             z = self.slide_z
             back, front = [], []
             for a, b in core + limbs:
