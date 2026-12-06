@@ -104,6 +104,32 @@
   };
   const RUN_ON = 110, RUN_OFF = 50, MIN_WINDUP = 0.12, SLAM_DUR = 0.42, KICK_DUR = 0.4, PHEW_DUR = 0.9;
 
+  // a jagged lightning bolt (design units, tip at 0,0, top h above) plus a couple of forks
+  function strikeShape(seed, h) {
+    const rnd = seeded(seed);
+    const n = 8, main = [];
+    for (let i = 0; i <= n; i++) {
+      const k = i / n;
+      const jag = i === n ? 0 : (rnd() * 8 - 4) * (0.4 + 0.6 * (1 - k));
+      main.push([jag, -h * (1 - k)]);
+    }
+    const starts = [2, 3, 4, 5];
+    const forks = [];
+    for (let j = 0; j < 2; j++) {
+      const i = starts.splice(floor(rnd() * starts.length), 1)[0];
+      let [x, y] = main[i];
+      const d = rnd() < 0.5 ? -1 : 1;
+      const fork = [[x, y]];
+      for (let m = 0; m < 3; m++) {
+        x += d * (2.5 + rnd() * 2);
+        y += h * (0.06 + rnd() * 0.04);
+        fork.push([x, y]);
+      }
+      forks.push(fork);
+    }
+    return [main, forks];
+  }
+
   // ---------------------------------------------------------------- the little guy
   class Stick {
     constructor(scale = 1.25) {
@@ -164,6 +190,7 @@
       this.mime = this.mimeTarget = 0;
       this.kscale = 1;
       this.flash = false;               // top speed: lightning on his head
+      this.trail = false;               // twice that: leave afterimages and lightning strikes
       this.ghosts = [];                 // afterimages left behind at top speed
     }
 
@@ -342,7 +369,8 @@
 
       // top speed: lightning on his head, afterimages left behind
       this.flash = this.state === 'run' && this.speed > FLASH_SPEED * (this.flash ? 0.7 : 1);
-      if (this.flash && this.every('ghost', GHOST_EVERY)) {
+      this.trail = this.flash && this.speed > 2 * FLASH_SPEED * (this.trail ? 0.85 : 1);
+      if (this.trail && this.every('ghost', GHOST_EVERY)) {
         const copy = {};
         for (const n in this.pts) copy[n] = this.pts[n].slice();
         this.ghosts.push({ t, x, y, shift: this.shift.slice(), pts: copy });
@@ -451,9 +479,9 @@
         const th = 0.35 + 0.95 * sin(ph);
         return chain(hip, th, THIGH, th - (0.2 + 1.2 * max(0, cos(ph))), SHIN, f);
       };
-      if (this.every('strike', 0.05) && Math.random() < 0.7) {     // little lightning strikes left behind
-        this.spawn('strike', this.abs([hip[0] - f * uniform(2, 18), uniform(25, 33)]), [0, 0], 0.45,
-          { size: uniform(0.7, 1.2), ang: uniform(-0.45, 0.45) });
+      if (this.trail && this.every('strike', 0.08) && Math.random() < 0.65) {   // lightning strikes behind
+        this.spawn('strike', this.abs([hip[0] - f * uniform(12, 30), 32]), [0, 0], 0.4,
+          { h: uniform(42, 60), seed: floor(Math.random() * 2 ** 30) });
       }
       return [mk(hip, neck, sh, head, arm(p + PI), arm(p), leg(p), leg(p + PI)), 'strain', 45,
         [['speed', hip, f, 1], ['bolts', head, t]]];
@@ -1150,6 +1178,37 @@
       }
       ctx.globalAlpha = 1;
 
+      // lightning strikes hitting the ground behind him
+      for (const q of this.particles) {
+        if (q.k !== 'strike' || floor(q.age * 30) % 3 === 2) continue;     // strobe
+        const u = q.age / q.life;
+        const [main, forks] = strikeShape(q.seed, q.h);
+        const w = max(2.6, 1.6 * s) * (1 - 0.6 * max(0, (u - 0.5) / 0.5));
+        const path = (pts, width, col) => {
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'miter';
+          ctx.lineWidth = width;
+          ctx.strokeStyle = col;
+          ctx.beginPath();
+          pts.forEach(([px, py], i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, q.x + px * s, q.y + py * s));
+          ctx.stroke();
+        };
+        for (const [pts, kw] of [[main, 1]].concat(forks.map((fk) => [fk, 0.55]))) {
+          path(pts, w * kw + 2.5, DARK);
+          path(pts, w * kw, YELLOW);
+        }
+        path(main, max(1, w * 0.35), '#fff');
+        ctx.lineJoin = 'round';
+        if (u < 0.35) {                    // flash where it hits the ground
+          for (const a of [-2.8, -2.2, -1.57, -0.94, -0.35]) {
+            const d = [cos(a), sin(a)];
+            const a1 = [q.x + d[0] * 2 * s, q.y + d[1] * 2 * s], a2 = [q.x + d[0] * 6 * s, q.y + d[1] * 6 * s];
+            seg(a1, a2, w * 0.7 + 2, DARK);
+            seg(a1, a2, w * 0.7, YELLOW);
+          }
+        }
+      }
+
       for (const pr of this.props) if (BACK_PROPS.has(pr[0])) prop(pr);
 
       // figure: all outlines first, then all fills, so each layer reads as one silhouette
@@ -1222,22 +1281,6 @@
           if (q.pop) size *= 1.4 - 0.4 * min(1, u / 0.15);
           if (q.grow) { size *= 0.6 + 0.9 * u; x += sin(q.age * 5) * 2 * s; }
           outlinedText(ctx, x, y, q.text, size, q.text === '!' ? YELLOW : ORANGE);
-        } else if (q.k === 'strike') {   // a little lightning strike left on the ground behind him
-          if (u < 0.6 && floor(q.age * 40) % 4 === 3) continue;    // flicker
-          const kk = q.size * (1 - 0.6 * max(0, (u - 0.5) / 0.5));
-          const ax = [sin(q.ang), cos(q.ang)], n = [-ax[1], ax[0]];  // down, tilted
-          const tip = [x / s, y / s];
-          const base = add(tip, mul(ax, -9 * kk));
-          poly(BOLT_SHAPE.map(([across, along]) => mul(add(base, add(mul(ax, along * 9 * kk), mul(n, (across - 0.55) * 4 * kk))), s)),
-            YELLOW, DARK, max(1, 0.5 * s));
-          if (u < 0.35) {                  // sparks where it lands
-            for (const a of [-2.6, -1.9, -1.25, -0.55]) {
-              const d = [cos(a), sin(a)];
-              const a1 = mul(add(tip, mul(d, 1.2 * kk)), s), a2 = mul(add(tip, mul(d, 3.2 * kk)), s);
-              seg(a1, a2, max(1, 0.6 * s) + 2, DARK);
-              seg(a1, a2, max(1, 0.6 * s), YELLOW);
-            }
-          }
         } else if (q.k === 'burst') {
           const big = q.r;
           const r1 = (5 + 18 * u) * s * big;

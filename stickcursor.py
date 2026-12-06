@@ -140,6 +140,27 @@ BACK_PROPS = {"wheel", "pole", "nosign", "cross"}
 MID_PROPS = {"pencil"}          # drawn between the back arm and the rest of him (he holds it from behind)
 
 
+def strike_shape(seed, h):
+    """A jagged lightning bolt (design units, tip at 0,0, top h above) plus a couple of forks."""
+    rnd = random.Random(seed)
+    n = 8
+    main = []
+    for i in range(n + 1):
+        k = i / n
+        jag = 0.0 if i == n else rnd.uniform(-4.0, 4.0) * (0.4 + 0.6 * (1 - k))
+        main.append((jag, -h * (1 - k)))
+    forks = []
+    for i in rnd.sample(range(2, n - 2), 2):
+        x, y = main[i]
+        d = rnd.choice((-1, 1))
+        fork = [(x, y)]
+        for j in range(3):
+            x, y = x + d * rnd.uniform(2.5, 4.5), y + h * rnd.uniform(0.06, 0.1)
+            fork.append((x, y))
+        forks.append(fork)
+    return main, forks
+
+
 # ------------------------------------------------------------------ the little guy
 class Stick:
     RUN_ON, RUN_OFF = 110.0, 50.0       # design units / second
@@ -152,6 +173,7 @@ class Stick:
         self.s = scale
         self.flash_speed = flash_speed      # design units / second: faster than this, he's a speedster
         self.flash = False
+        self.trail = False                  # twice the speedster speed: leave afterimages and lightning strikes
         self.ghosts = []                    # afterimages left behind at top speed
         self.ghost_reach = None             # px: keep afterimages this close (the overlay window is small)
         self.pole_max = pole_max
@@ -379,7 +401,8 @@ class Stick:
 
         # top speed: lightning on his head, afterimages left behind
         self.flash = self.state == "run" and self.speed > self.flash_speed * (0.7 if self.flash else 1.0)
-        if self.flash and self.every("ghost", self.GHOST_EVERY):
+        self.trail = self.flash and self.speed > 2 * self.flash_speed * (0.85 if self.trail else 1.0)
+        if self.trail and self.every("ghost", self.GHOST_EVERY):
             self.ghosts.append({"t": t, "x": x, "y": y, "shift": self.shift, "pts": dict(self.pts)})
         self.ghosts = [g for g in self.ghosts if t - g["t"] < self.GHOST_LIFE][-24:]
 
@@ -498,9 +521,9 @@ class Stick:
             th = 0.35 + 0.95 * math.sin(ph)
             return chain(hip, th, THIGH, th - (0.2 + 1.2 * max(0.0, math.cos(ph))), SHIN, f)
 
-        if self.every("strike", 0.05) and random.random() < 0.7:     # little lightning strikes left behind
-            self.spawn("strike", self.abs((hip[0] - f * random.uniform(2, 18), random.uniform(25, 33))),
-                       life=0.45, size=random.uniform(0.7, 1.2), ang=random.uniform(-0.45, 0.45))
+        if self.trail and self.every("strike", 0.08) and random.random() < 0.65:   # lightning strikes behind
+            self.spawn("strike", self.abs((hip[0] - f * random.uniform(12, 30), 32.0)),
+                       life=0.4, h=random.uniform(42, 60), seed=random.randrange(1 << 30))
         return (mk(hip, neck, sh, head, arm(p + PI), arm(p), leg(p), leg(p + PI)), "strain", 45,
                 [("speed", hip, f, 1.0), ("bolts", head, t)])
 
@@ -1185,6 +1208,7 @@ class Stick:
                     line(add(c, mul(u, 3.5)), add(c, mul(u, 6)), max(1.5, s), YELLOW)
 
         squeeze = self.draw_ghosts(cv, ox, oy, W)
+        self.draw_strikes(cv, ox, oy, squeeze)
         for pr in self.props:
             if pr[0] in BACK_PROPS:
                 prop(pr)
@@ -1249,27 +1273,8 @@ class Stick:
             u = q["age"] / q["life"]
             x, y = q["x"] - ox, q["y"] - oy
             k = q["k"]
-            if k == "strike":            # a little lightning strike left on the ground behind him
-                if u < 0.6 and int(q["age"] * 40) % 4 == 3:
-                    continue             # flicker
-                x = self.x - ox + (q["x"] - self.x) * squeeze     # squeezed like the afterimages
-                kk = q["size"] * (1 - 0.6 * max(0.0, (u - 0.5) / 0.5))
-                ax = (math.sin(q["ang"]), math.cos(q["ang"]))      # down, tilted
-                n = (-ax[1], ax[0])
-                tip = (x / s, y / s)
-                base = add(tip, mul(ax, -9 * kk))
-                poly = [v * s for across, along in BOLT_SHAPE
-                        for v in add(base, add(mul(ax, along * 9 * kk), mul(n, (across - 0.55) * 4 * kk)))]
-                cv.create_polygon(*poly, fill=BOLT, outline=DARK, width=max(1.0, 0.5 * s))
-                if u < 0.35:             # sparks where it lands
-                    for a in (-2.6, -1.9, -1.25, -0.55):
-                        d = (math.cos(a), math.sin(a))
-                        a1, a2 = add(tip, mul(d, 1.2 * kk)), add(tip, mul(d, 3.2 * kk))
-                        cv.create_line(a1[0] * s, a1[1] * s, a2[0] * s, a2[1] * s, width=max(1.0, 0.6 * s) + 2,
-                                       fill=DARK, capstyle="round")
-                        cv.create_line(a1[0] * s, a1[1] * s, a2[0] * s, a2[1] * s, width=max(1.0, 0.6 * s),
-                                       fill=BOLT, capstyle="round")
-                continue
+            if k == "strike":
+                continue             # drawn behind him, with the afterimages
             if k == "dust":
                 rr = s * (1.2 + 2.8 * u) * q["r"]
                 cv.create_oval(x - rr, y - rr, x + rr, y + rr, fill=DUST, outline=DARK)
@@ -1294,6 +1299,32 @@ class Stick:
                     pts = (x + ca * r1, y + sa * r1, x + ca * r2, y + sa * r2)
                     cv.create_line(*pts, width=W + 2, fill=DARK, capstyle="round")
                     cv.create_line(*pts, width=W, fill=YELLOW, capstyle="round")
+
+    def draw_strikes(self, cv, ox, oy, squeeze):
+        """Lightning strikes hitting the ground behind him (drawn behind the figure)."""
+        s = self.s
+        for q in self.particles:
+            if q["k"] != "strike":
+                continue
+            u = q["age"] / q["life"]
+            y = q["y"] - oy
+            if int(q["age"] * 30) % 3 == 2:
+                continue             # strobe
+            x = self.x - ox + (q["x"] - self.x) * squeeze     # squeezed like the afterimages
+            main, forks = strike_shape(q["seed"], q["h"])
+            w = max(2.6, 1.6 * s) * (1 - 0.6 * max(0.0, (u - 0.5) / 0.5))
+            for path, k_w in [(main, 1.0)] + [(fk, 0.55) for fk in forks]:
+                flat = [v for px, py in path for v in (x + px * s, y + py * s)]
+                cv.create_line(*flat, width=w * k_w + 2.5, fill=DARK, capstyle="round", joinstyle="miter")
+                cv.create_line(*flat, width=w * k_w, fill=BOLT, capstyle="round", joinstyle="miter")
+            flat = [v for px, py in main for v in (x + px * s, y + py * s)]
+            cv.create_line(*flat, width=max(1.0, w * 0.35), fill="white", capstyle="round", joinstyle="miter")
+            if u < 0.35:             # flash where it hits the ground
+                for a in (-2.8, -2.2, -1.57, -0.94, -0.35):
+                    d = (math.cos(a), math.sin(a))
+                    a1, a2 = (x + d[0] * 2 * s, y + d[1] * 2 * s), (x + d[0] * 6 * s, y + d[1] * 6 * s)
+                    cv.create_line(*a1, *a2, width=w * 0.7 + 2, fill=DARK, capstyle="round")
+                    cv.create_line(*a1, *a2, width=w * 0.7, fill=BOLT, capstyle="round")
 
     def draw_ghosts(self, cv, ox, oy, W):
         """Fading afterimages of where he just was, oldest first."""
@@ -1850,7 +1881,7 @@ def gallery_demos():
         ("Ctrl+scroll up: mime pulls a rope", zoomer(1), {}),
         ("Ctrl+scroll down: PANIC!", zoomer(-1), {}),
         ("Run: follows your direction", run, {}),
-        ("Very fast: speedster", flash, {"flash_speed": 200.0}),
+        ("Very fast: speedster", flash, {"flash_speed": 120.0}),
         ("Fast vertical: hang on!", dangle, {}),
         ("Click & hold, release: SLAM", slam, {}),
         ("Quick clicks", taps, {}),
