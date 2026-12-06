@@ -29,7 +29,8 @@
   const WATER = '#2f9be0', FOAM = '#c9f0ff';
   // a lightning bolt, [across, along]: base at the head, tip pointing away
   const BOLT_SHAPE = [[0.3, 0], [1, 0], [0.65, 0.45], [1, 0.45], [0.2, 1], [0.45, 0.55], [0.1, 0.55]];
-  const GHOST_LIFE = 0.5, GHOST_EVERY = 0.03, FLASH_SPEED = 1300;   // speedster: design units / second
+  const GHOST_LIFE = 0.5, GHOST_EVERY = 0.03, FLASH_SPEED = 1300;
+  const STRIKE_LIVE = 0.4, STRIKE_FADE = 1.0;   // a strike crackles, then its afterimage fades   // speedster: design units / second
 
   // bone lengths in design units (scaled to pixels at draw time)
   const HEAD_R = 5, TORSO = 14, UPPER = 9, FORE = 9, THIGH = 9, SHIN = 9;
@@ -110,7 +111,7 @@
     const n = 8, main = [];
     for (let i = 0; i <= n; i++) {
       const k = i / n;
-      const jag = i === n ? 0 : (rnd() * 8 - 4) * (0.4 + 0.6 * (1 - k));
+      const jag = i === n ? 0 : (rnd() * 2 - 1) * h * 0.09 * (0.4 + 0.6 * (1 - k));
       main.push([jag, -h * (1 - k)]);
     }
     const starts = [2, 3, 4, 5];
@@ -121,7 +122,7 @@
       const d = rnd() < 0.5 ? -1 : 1;
       const fork = [[x, y]];
       for (let m = 0; m < 3; m++) {
-        x += d * (2.5 + rnd() * 2);
+        x += d * h * (0.05 + rnd() * 0.03);
         y += h * (0.06 + rnd() * 0.04);
         fork.push([x, y]);
       }
@@ -480,8 +481,8 @@
         return chain(hip, th, THIGH, th - (0.2 + 1.2 * max(0, cos(ph))), SHIN, f);
       };
       if (this.trail && this.every('strike', 0.08) && Math.random() < 0.65) {   // lightning strikes behind
-        this.spawn('strike', this.abs([hip[0] - f * uniform(12, 30), 32]), [0, 0], 0.4,
-          { h: uniform(42, 60), seed: floor(Math.random() * 2 ** 30) });
+        this.spawn('strike', this.abs([hip[0] - f * uniform(12, 30), 32]), [0, 0], STRIKE_LIVE + STRIKE_FADE,
+          { h: uniform(70, 95), seed: floor(Math.random() * 2 ** 30) });
       }
       return [mk(hip, neck, sh, head, arm(p + PI), arm(p), leg(p), leg(p + PI)), 'strain', 45,
         [['speed', hip, f, 1], ['bolts', head, t]]];
@@ -1180,10 +1181,12 @@
 
       // lightning strikes hitting the ground behind him
       for (const q of this.particles) {
-        if (q.k !== 'strike' || floor(q.age * 30) % 3 === 2) continue;     // strobe
-        const u = q.age / q.life;
+        if (q.k !== 'strike') continue;
+        const fading = q.age >= STRIKE_LIVE;
+        if (!fading && floor(q.age * 30) % 3 === 2) continue;           // strobe
         const [main, forks] = strikeShape(q.seed, q.h);
-        const w = max(2.6, 1.6 * s) * (1 - 0.6 * max(0, (u - 0.5) / 0.5));
+        const u = fading ? min(1, (q.age - STRIKE_LIVE) / STRIKE_FADE) : 0;
+        const w = max(3.2, 2.1 * s) * (1 - 0.4 * u);
         const path = (pts, width, col) => {
           ctx.lineCap = 'round';
           ctx.lineJoin = 'miter';
@@ -1193,16 +1196,18 @@
           pts.forEach(([px, py], i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, q.x + px * s, q.y + py * s));
           ctx.stroke();
         };
+        ctx.globalAlpha = fading ? 0.75 * (1 - u) : 1;                    // afterimage: a golden glow fading away
         for (const [pts, kw] of [[main, 1]].concat(forks.map((fk) => [fk, 0.55]))) {
-          path(pts, w * kw + 2.5, DARK);
+          path(pts, w * kw + 2.5, fading ? '#e0a400' : DARK);
           path(pts, w * kw, YELLOW);
         }
-        path(main, max(1, w * 0.35), '#fff');
+        if (!fading) path(main, max(1, w * 0.35), '#fff');
+        ctx.globalAlpha = 1;
         ctx.lineJoin = 'round';
-        if (u < 0.35) {                    // flash where it hits the ground
+        if (q.age < 0.14) {                // flash where it hits the ground
           for (const a of [-2.8, -2.2, -1.57, -0.94, -0.35]) {
             const d = [cos(a), sin(a)];
-            const a1 = [q.x + d[0] * 2 * s, q.y + d[1] * 2 * s], a2 = [q.x + d[0] * 6 * s, q.y + d[1] * 6 * s];
+            const a1 = [q.x + d[0] * 2.5 * s, q.y + d[1] * 2.5 * s], a2 = [q.x + d[0] * 8 * s, q.y + d[1] * 8 * s];
             seg(a1, a2, w * 0.7 + 2, DARK);
             seg(a1, a2, w * 0.7, YELLOW);
           }

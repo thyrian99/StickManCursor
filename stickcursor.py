@@ -38,6 +38,7 @@ WATER = "#2f9be0"
 FOAM = "#c9f0ff"
 FOLDER = "#f2c14e"
 GHOST = ("#ff9a4d", "#ffbf8a", "#ffe0c4")   # afterimages, newest to oldest (the overlay has no alpha)
+STRIKE_GHOST = ("#f6cf5a", "#f8df95", "#fbeccb")   # a strike's fading afterimage, newest to oldest
 BOLT = YELLOW
 # a lightning bolt, (across, along): base at the head, tip pointing away
 BOLT_SHAPE = ((0.3, 0.0), (1.0, 0.0), (0.65, 0.45), (1.0, 0.45), (0.2, 1.0), (0.45, 0.55), (0.1, 0.55))
@@ -147,7 +148,7 @@ def strike_shape(seed, h):
     main = []
     for i in range(n + 1):
         k = i / n
-        jag = 0.0 if i == n else rnd.uniform(-4.0, 4.0) * (0.4 + 0.6 * (1 - k))
+        jag = 0.0 if i == n else rnd.uniform(-1.0, 1.0) * h * 0.09 * (0.4 + 0.6 * (1 - k))
         main.append((jag, -h * (1 - k)))
     forks = []
     for i in rnd.sample(range(2, n - 2), 2):
@@ -155,7 +156,7 @@ def strike_shape(seed, h):
         d = rnd.choice((-1, 1))
         fork = [(x, y)]
         for j in range(3):
-            x, y = x + d * rnd.uniform(2.5, 4.5), y + h * rnd.uniform(0.06, 0.1)
+            x, y = x + d * h * rnd.uniform(0.05, 0.08), y + h * rnd.uniform(0.06, 0.1)
             fork.append((x, y))
         forks.append(fork)
     return main, forks
@@ -167,7 +168,8 @@ class Stick:
     MIN_WINDUP = 0.12                   # quick clicks still get a visible wind-up
     SLAM_DUR, KICK_DUR, PHEW_DUR = 0.42, 0.40, 0.9
 
-    GHOST_LIFE, GHOST_EVERY = 0.5, 0.03   # speedster afterimages: how long each lasts, how often one drops
+    GHOST_LIFE, GHOST_EVERY = 0.5, 0.03
+    STRIKE_LIVE, STRIKE_FADE = 0.4, 1.0     # a strike crackles, then its afterimage fades   # speedster afterimages: how long each lasts, how often one drops
 
     def __init__(self, scale=1.25, idle_speed=1.0, pole_max=50.0, flash_speed=1300.0):
         self.s = scale
@@ -523,7 +525,8 @@ class Stick:
 
         if self.trail and self.every("strike", 0.08) and random.random() < 0.65:   # lightning strikes behind
             self.spawn("strike", self.abs((hip[0] - f * random.uniform(12, 30), 32.0)),
-                       life=0.4, h=random.uniform(42, 60), seed=random.randrange(1 << 30))
+                       life=self.STRIKE_LIVE + self.STRIKE_FADE, h=random.uniform(70, 95),
+                       seed=random.randrange(1 << 30))
         return (mk(hip, neck, sh, head, arm(p + PI), arm(p), leg(p), leg(p + PI)), "strain", 45,
                 [("speed", hip, f, 1.0), ("bolts", head, t)])
 
@@ -1207,7 +1210,11 @@ class Stick:
                     line(add(c, mul(u, 3.5)), add(c, mul(u, 6)), max(1.5, s) + 2, DARK)
                     line(add(c, mul(u, 3.5)), add(c, mul(u, 6)), max(1.5, s), YELLOW)
 
-        squeeze = self.draw_ghosts(cv, ox, oy, W)
+        trail = [(g["x"], g["y"]) for g in self.ghosts] + \
+                [(q["x"], q["y"] - 32 * s) for q in self.particles if q["k"] == "strike"]
+        far = max((math.hypot(tx - self.x, ty - self.y) for tx, ty in trail), default=0.0)
+        squeeze = self.ghost_reach / far if self.ghost_reach and far > self.ghost_reach else 1.0
+        self.draw_ghosts(cv, ox, oy, W, squeeze)
         self.draw_strikes(cv, ox, oy, squeeze)
         for pr in self.props:
             if pr[0] in BACK_PROPS:
@@ -1301,38 +1308,44 @@ class Stick:
                     cv.create_line(*pts, width=W, fill=YELLOW, capstyle="round")
 
     def draw_strikes(self, cv, ox, oy, squeeze):
-        """Lightning strikes hitting the ground behind him (drawn behind the figure)."""
+        """Lightning strikes hitting the ground behind him, then their fading afterimages (behind the figure)."""
         s = self.s
-        for q in self.particles:
-            if q["k"] != "strike":
-                continue
-            u = q["age"] / q["life"]
-            y = q["y"] - oy
-            if int(q["age"] * 30) % 3 == 2:
-                continue             # strobe
-            x = self.x - ox + (q["x"] - self.x) * squeeze     # squeezed like the afterimages
+        strikes = [q for q in self.particles if q["k"] == "strike"]
+        if squeeze < 1.0:
+            strikes = strikes[-6:]               # squeezed into the overlay: only the latest
+        for q in strikes:
+            x = self.x - ox + (q["x"] - self.x) * squeeze      # squeezed like the afterimages
+            g = 32 * s                           # strikes land 32 units below where he was: keep that, squeeze the rest
+            y = self.y - oy + g + (q["y"] - g - self.y) * squeeze
             main, forks = strike_shape(q["seed"], q["h"])
-            w = max(2.6, 1.6 * s) * (1 - 0.6 * max(0.0, (u - 0.5) / 0.5))
-            for path, k_w in [(main, 1.0)] + [(fk, 0.55) for fk in forks]:
-                flat = [v for px, py in path for v in (x + px * s, y + py * s)]
-                cv.create_line(*flat, width=w * k_w + 2.5, fill=DARK, capstyle="round", joinstyle="miter")
-                cv.create_line(*flat, width=w * k_w, fill=BOLT, capstyle="round", joinstyle="miter")
-            flat = [v for px, py in main for v in (x + px * s, y + py * s)]
-            cv.create_line(*flat, width=max(1.0, w * 0.35), fill="white", capstyle="round", joinstyle="miter")
-            if u < 0.35:             # flash where it hits the ground
+            paths = [(main, 1.0)] + [(fk, 0.55) for fk in forks]
+            flat = lambda path: [v for px, py in path for v in (x + px * s, y + py * s)]
+            w = max(3.2, 2.1 * s)
+            if q["age"] >= self.STRIKE_LIVE:     # afterimage, fading over STRIKE_FADE
+                u = min(0.999, (q["age"] - self.STRIKE_LIVE) / self.STRIKE_FADE)
+                col = STRIKE_GHOST[int(u * len(STRIKE_GHOST))]
+                for path, k_w in paths:
+                    cv.create_line(*flat(path), width=w * k_w * (1 - 0.4 * u), fill=col,
+                                   capstyle="round", joinstyle="miter")
+                continue
+            if int(q["age"] * 30) % 3 == 2:
+                continue                         # strobe
+            for path, k_w in paths:
+                cv.create_line(*flat(path), width=w * k_w + 2.5, fill=DARK, capstyle="round", joinstyle="miter")
+                cv.create_line(*flat(path), width=w * k_w, fill=BOLT, capstyle="round", joinstyle="miter")
+            cv.create_line(*flat(main), width=max(1.0, w * 0.35), fill="white", capstyle="round", joinstyle="miter")
+            if q["age"] < 0.14:                  # flash where it hits the ground
                 for a in (-2.8, -2.2, -1.57, -0.94, -0.35):
                     d = (math.cos(a), math.sin(a))
-                    a1, a2 = (x + d[0] * 2 * s, y + d[1] * 2 * s), (x + d[0] * 6 * s, y + d[1] * 6 * s)
+                    a1, a2 = (x + d[0] * 2.5 * s, y + d[1] * 2.5 * s), (x + d[0] * 8 * s, y + d[1] * 8 * s)
                     cv.create_line(*a1, *a2, width=w * 0.7 + 2, fill=DARK, capstyle="round")
                     cv.create_line(*a1, *a2, width=w * 0.7, fill=BOLT, capstyle="round")
 
-    def draw_ghosts(self, cv, ox, oy, W):
+    def draw_ghosts(self, cv, ox, oy, W, squeeze=1.0):
         """Fading afterimages of where he just was, oldest first."""
         s = self.s
         segs = (("hip", "neck"), ("sh", "e2"), ("e2", "h2"), ("hip", "k2"), ("k2", "f2"),
                 ("hip", "k1"), ("k1", "f1"), ("sh", "e1"), ("e1", "h1"))
-        far = max((math.hypot(g["x"] - self.x, g["y"] - self.y) for g in self.ghosts), default=0.0)
-        squeeze = self.ghost_reach / far if self.ghost_reach and far > self.ghost_reach else 1.0
         ghosts = self.ghosts
         if squeeze < 1.0 and len(ghosts) > 6:        # squeezed: thin it out so it doesn't smear
             k = len(ghosts) / 6
@@ -1348,7 +1361,6 @@ class Stick:
             hx, hy = P(gp["head"])
             r = HEAD_R * s * (1 - 0.15 * u)
             cv.create_oval(hx - r, hy - r, hx + r, hy + r, fill=col, outline="")
-        return squeeze
 
     def draw_eyes(self, cv, hc):
         s, f, e = self.s, self.f, self.eyes
