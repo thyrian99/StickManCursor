@@ -438,7 +438,29 @@
         legIk(hip, [hip[0] + 17.5 * f, g - 1.5], f), legIk(hip, [hip[0] + 13 * f, g - 1.5], f)), 'closed', 5, []];
     }
 
+    pose_sprint() {              // top speed: classic speedster form - leaning in, arms pumping, legs a blur
+      const f = this.f, t = this.t;
+      const p = t * 30;
+      const hip = [-13 * f, 13.5 - fabs(sin(p)) * 1.2];
+      const [neck, sh, head] = body(hip, 0.7, f);       // head first at the pointer
+      const arm = (ph) => {      // elbows bent, fists driving up past the face and back past the hip
+        const ua = 0.3 + 1.1 * sin(ph);
+        return chain(sh, ua, UPPER, ua + 1.5, FORE, f);
+      };
+      const leg = (ph) => {      // long reach forward, knee driving through
+        const th = 0.35 + 0.95 * sin(ph);
+        return chain(hip, th, THIGH, th - (0.2 + 1.2 * max(0, cos(ph))), SHIN, f);
+      };
+      if (this.every('strike', 0.05) && Math.random() < 0.7) {     // little lightning strikes left behind
+        this.spawn('strike', this.abs([hip[0] - f * uniform(2, 18), uniform(25, 33)]), [0, 0], 0.45,
+          { size: uniform(0.7, 1.2), ang: uniform(-0.45, 0.45) });
+      }
+      return [mk(hip, neck, sh, head, arm(p + PI), arm(p), leg(p), leg(p + PI)), 'strain', 45,
+        [['speed', hip, f, 1], ['bolts', head, t]]];
+    }
+
     pose_run() {                 // carrying the pointer like a torch
+      if (this.flash) return this.pose_sprint();
       const f = this.f, p = this.runPhase;
       const sp = clamp(this.speed / 900, 0, 1);
       const hip = [-13 * f, 15 - fabs(sin(p)) * 1.6];
@@ -450,7 +472,6 @@
         this.spawn('dust', this.abs(foot), [-f * 20 * this.s, -15 * this.s], 0.35, { r: 1 });
       }
       const props = sp > 0.3 ? [['speed', hip, f, sp]] : [];
-      if (this.flash) props.push(['bolts', head, this.t]);
       return [mk(hip, neck, sh, head, armIk(sh, [0, 0], f), chain(sh, -0.9 * sw, UPPER, -0.9 * sw + 1.4, FORE, f), lf, lb),
         'side', 26, props];
     }
@@ -1201,6 +1222,22 @@
           if (q.pop) size *= 1.4 - 0.4 * min(1, u / 0.15);
           if (q.grow) { size *= 0.6 + 0.9 * u; x += sin(q.age * 5) * 2 * s; }
           outlinedText(ctx, x, y, q.text, size, q.text === '!' ? YELLOW : ORANGE);
+        } else if (q.k === 'strike') {   // a little lightning strike left on the ground behind him
+          if (u < 0.6 && floor(q.age * 40) % 4 === 3) continue;    // flicker
+          const kk = q.size * (1 - 0.6 * max(0, (u - 0.5) / 0.5));
+          const ax = [sin(q.ang), cos(q.ang)], n = [-ax[1], ax[0]];  // down, tilted
+          const tip = [x / s, y / s];
+          const base = add(tip, mul(ax, -9 * kk));
+          poly(BOLT_SHAPE.map(([across, along]) => mul(add(base, add(mul(ax, along * 9 * kk), mul(n, (across - 0.55) * 4 * kk))), s)),
+            YELLOW, DARK, max(1, 0.5 * s));
+          if (u < 0.35) {                  // sparks where it lands
+            for (const a of [-2.6, -1.9, -1.25, -0.55]) {
+              const d = [cos(a), sin(a)];
+              const a1 = mul(add(tip, mul(d, 1.2 * kk)), s), a2 = mul(add(tip, mul(d, 3.2 * kk)), s);
+              seg(a1, a2, max(1, 0.6 * s) + 2, DARK);
+              seg(a1, a2, max(1, 0.6 * s), YELLOW);
+            }
+          }
         } else if (q.k === 'burst') {
           const big = q.r;
           const r1 = (5 + 18 * u) * s * big;

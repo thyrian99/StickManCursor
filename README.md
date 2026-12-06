@@ -19,7 +19,7 @@ Options: `--scale 1.6` (bigger guy), `--keep-pointer` (don't swap the system poi
 | You | He |
 |---|---|
 | move | runs that way, carrying the pointer like a torch (speed lines + dust when fast) |
-| move *very* fast | speedster: lightning crackles off his head and he leaves fading afterimages |
+| move *very* fast | speedster sprint: leans in, arms pumping, lightning crackling off his head; leaves fading afterimages and little lightning strikes behind |
 | fling up/down | hangs on by one arm, legs flailing |
 | press & hold | winds up, fist cocked, shakes when fully charged |
 | release | leaps and slams it down: BAM! / WHAM! / POW! |

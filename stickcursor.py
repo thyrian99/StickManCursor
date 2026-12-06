@@ -484,7 +484,29 @@ class Stick:
                    leg_ik(hip, (hip[0] + 17.5 * f, g - 1.5), f),
                    leg_ik(hip, (hip[0] + 13 * f, g - 1.5), f)), "closed", 5, [])
 
+    def pose_sprint(self):       # top speed: classic speedster form - deep lean, arms pumping, legs a blur
+        f, t = self.f, self.t
+        p = t * 30
+        hip = (-13 * f, 13.5 - abs(math.sin(p)) * 1.2)
+        neck, sh, head = body(hip, 0.7, f)                  # leaning in, head first at the pointer
+
+        def arm(ph):             # elbows bent, fists driving up past the face and back past the hip
+            ua = 0.3 + 1.1 * math.sin(ph)
+            return chain(sh, ua, UPPER, ua + 1.5, FORE, f)
+
+        def leg(ph):             # long reach forward, high knee on the recovery
+            th = 0.35 + 0.95 * math.sin(ph)
+            return chain(hip, th, THIGH, th - (0.2 + 1.2 * max(0.0, math.cos(ph))), SHIN, f)
+
+        if self.every("strike", 0.05) and random.random() < 0.7:     # little lightning strikes left behind
+            self.spawn("strike", self.abs((hip[0] - f * random.uniform(2, 18), random.uniform(25, 33))),
+                       life=0.45, size=random.uniform(0.7, 1.2), ang=random.uniform(-0.45, 0.45))
+        return (mk(hip, neck, sh, head, arm(p + PI), arm(p), leg(p), leg(p + PI)), "strain", 45,
+                [("speed", hip, f, 1.0), ("bolts", head, t)])
+
     def pose_run(self):          # carrying the pointer like a torch
+        if self.flash:
+            return self.pose_sprint()
         f, p = self.f, self.run_phase
         sp = clamp(self.speed / 900, 0, 1)
         hip = (-13 * f, 15 - abs(math.sin(p)) * 1.6)
@@ -495,8 +517,6 @@ class Stick:
             foot = lf[1] if math.cos(p) < 0 else lb[1]
             self.spawn("dust", self.abs(foot), (-f * 20 * self.s, -15 * self.s), 0.35, r=1.0)
         props = [("speed", hip, f, sp)] if sp > 0.3 else []
-        if self.flash:
-            props.append(("bolts", head, self.t))
         return (mk(hip, neck, sh, head, arm_ik(sh, (0, 0), f),
                    chain(sh, -0.9 * sw, UPPER, -0.9 * sw + 1.4, FORE, f), lf, lb),
                 "side", 26, props)
@@ -1164,7 +1184,7 @@ class Stick:
                     line(add(c, mul(u, 3.5)), add(c, mul(u, 6)), max(1.5, s) + 2, DARK)
                     line(add(c, mul(u, 3.5)), add(c, mul(u, 6)), max(1.5, s), YELLOW)
 
-        self.draw_ghosts(cv, ox, oy, W)
+        squeeze = self.draw_ghosts(cv, ox, oy, W)
         for pr in self.props:
             if pr[0] in BACK_PROPS:
                 prop(pr)
@@ -1229,6 +1249,27 @@ class Stick:
             u = q["age"] / q["life"]
             x, y = q["x"] - ox, q["y"] - oy
             k = q["k"]
+            if k == "strike":            # a little lightning strike left on the ground behind him
+                if u < 0.6 and int(q["age"] * 40) % 4 == 3:
+                    continue             # flicker
+                x = self.x - ox + (q["x"] - self.x) * squeeze     # squeezed like the afterimages
+                kk = q["size"] * (1 - 0.6 * max(0.0, (u - 0.5) / 0.5))
+                ax = (math.sin(q["ang"]), math.cos(q["ang"]))      # down, tilted
+                n = (-ax[1], ax[0])
+                tip = (x / s, y / s)
+                base = add(tip, mul(ax, -9 * kk))
+                poly = [v * s for across, along in BOLT_SHAPE
+                        for v in add(base, add(mul(ax, along * 9 * kk), mul(n, (across - 0.55) * 4 * kk)))]
+                cv.create_polygon(*poly, fill=BOLT, outline=DARK, width=max(1.0, 0.5 * s))
+                if u < 0.35:             # sparks where it lands
+                    for a in (-2.6, -1.9, -1.25, -0.55):
+                        d = (math.cos(a), math.sin(a))
+                        a1, a2 = add(tip, mul(d, 1.2 * kk)), add(tip, mul(d, 3.2 * kk))
+                        cv.create_line(a1[0] * s, a1[1] * s, a2[0] * s, a2[1] * s, width=max(1.0, 0.6 * s) + 2,
+                                       fill=DARK, capstyle="round")
+                        cv.create_line(a1[0] * s, a1[1] * s, a2[0] * s, a2[1] * s, width=max(1.0, 0.6 * s),
+                                       fill=BOLT, capstyle="round")
+                continue
             if k == "dust":
                 rr = s * (1.2 + 2.8 * u) * q["r"]
                 cv.create_oval(x - rr, y - rr, x + rr, y + rr, fill=DUST, outline=DARK)
@@ -1276,6 +1317,7 @@ class Stick:
             hx, hy = P(gp["head"])
             r = HEAD_R * s * (1 - 0.15 * u)
             cv.create_oval(hx - r, hy - r, hx + r, hy + r, fill=col, outline="")
+        return squeeze
 
     def draw_eyes(self, cv, hc):
         s, f, e = self.s, self.f, self.eyes
@@ -1791,8 +1833,10 @@ def gallery_demos():
             return dict(x=cx + 12 * s, y=cy - 6 * s, lmb=any(i * 0.18 <= u < i * 0.18 + 0.06 for i in range(n)))
         return f
 
-    def flash(T, dt, cx, cy, s):
-        return dict(x=cx + tri(T / 0.9) * 55 * s, y=cy - 6 * s)
+    def flash(T, dt, cx, cy, s):      # dash across the cell, then reset unseen
+        u = T % 1.1
+        dash = u < 0.45
+        return dict(x=cx + (-62 + 124 * u / 0.45 if dash else -62) * s, y=cy - 6 * s, visible=dash)
 
     def idle(T, dt, cx, cy, s):
         u = T % 16.0
@@ -1857,7 +1901,7 @@ def draw_backdrop(cv, inp, key, icon_at, x0, y0, cw, ch, s):
 
 def draw_dot(cv, st, s):
     """The real pointer position, unless this pose hides it."""
-    if not st.hide_dot:
+    if st.visible and not st.hide_dot:
         r = 2 * s
         cv.create_oval(st.x - r, st.y - r, st.x + r, st.y + r, fill="black", outline="white")
 
