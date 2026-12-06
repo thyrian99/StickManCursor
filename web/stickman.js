@@ -27,6 +27,9 @@
   const PENCIL = '#f7c948', WOOD = '#f3d1a0', PINK = '#ff8fa3', WHEEL = '#ffd2a6', POLE = '#d6dbe1';
   const POLE_HI = '#ffffff', POLE_MARK = '#8d96a1', DUST = '#e9d6c4', BRASS = '#c08a3e', SPEED = '#ffb27a';
   const WATER = '#2f9be0', FOAM = '#c9f0ff';
+  // a lightning bolt, [across, along]: base at the head, tip pointing away
+  const BOLT_SHAPE = [[0.3, 0], [1, 0], [0.65, 0.45], [1, 0.45], [0.2, 1], [0.45, 0.55], [0.1, 0.55]];
+  const GHOST_LIFE = 0.18, GHOST_EVERY = 0.03, FLASH_SPEED = 650;   // speedster: design units / second
 
   // bone lengths in design units (scaled to pixels at draw time)
   const HEAD_R = 5, TORSO = 14, UPPER = 9, FORE = 9, THIGH = 9, SHIN = 9;
@@ -43,6 +46,15 @@
   const uniform = (a, b) => a + Math.random() * (b - a);
   const choice = (arr) => arr[floor(Math.random() * arr.length)];
   const pmod = (a, b) => ((a % b) + b) % b;
+  function seeded(seed) {           // small deterministic PRNG, so the bolts flicker at a steady rate
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
 
   // two bones by absolute angle: 0 = straight down, + = toward facing
   function chain(root, a1, l1, a2, l2, f) {
@@ -151,6 +163,8 @@
       this.approach = 0;
       this.mime = this.mimeTarget = 0;
       this.kscale = 1;
+      this.flash = false;               // top speed: lightning on his head
+      this.ghosts = [];                 // afterimages left behind at top speed
     }
 
     get hideDot() { return NO_DOT.has(this.state); }
@@ -326,6 +340,15 @@
         }
       }
 
+      // top speed: lightning on his head, afterimages left behind
+      this.flash = this.state === 'run' && this.speed > FLASH_SPEED * (this.flash ? 0.7 : 1);
+      if (this.flash && this.every('ghost', GHOST_EVERY)) {
+        const copy = {};
+        for (const n in this.pts) copy[n] = this.pts[n].slice();
+        this.ghosts.push({ t, x, y, shift: this.shift.slice(), pts: copy });
+      }
+      this.ghosts = this.ghosts.filter((g) => t - g.t < GHOST_LIFE).slice(-8);
+
       for (const p of this.particles) {
         p.age += dt;
         p.vy += (p.g || 0) * dt;
@@ -427,6 +450,7 @@
         this.spawn('dust', this.abs(foot), [-f * 20 * this.s, -15 * this.s], 0.35, { r: 1 });
       }
       const props = sp > 0.3 ? [['speed', hip, f, sp]] : [];
+      if (this.flash) props.push(['bolts', head, this.t]);
       return [mk(hip, neck, sh, head, armIk(sh, [0, 0], f), chain(sh, -0.9 * sw, UPPER, -0.9 * sw + 1.4, FORE, f), lf, lb),
         'side', 26, props];
     }
@@ -1072,6 +1096,17 @@
           }
           smoothLine(pts, max(2, 1.6 * s) + 2, DARK);
           smoothLine(pts, max(2, 1.6 * s), SPEED);
+        } else if (kind === 'bolts') {                     // tiny lightning bolts crackling off his head
+          const head = pr[1], rnd = seeded(floor(pr[2] * 18));   // re-rolls ~18 times a second: flicker
+          for (const i of [-1, 0, 1]) {
+            if (rnd() < 0.25) continue;
+            const a = -PI / 2 + i * 1.05 + (rnd() - 0.5) * 0.6;
+            const u = [cos(a), sin(a)], n = [-u[1], u[0]];
+            const base = add(head, mul(u, HEAD_R + 0.4));
+            const k = 0.85 + rnd() * 0.3;
+            poly(BOLT_SHAPE.map(([across, along]) => P(add(base, add(mul(u, along * 5.5 * k), mul(n, (across - 0.55) * 3.2 * k))))),
+              YELLOW, DARK, max(1, 0.5 * s));
+          }
         } else if (kind === 'spark') {
           const c = pr[1], t = pr[2];
           for (let i = 0; i < 4; i++) {
@@ -1081,6 +1116,18 @@
           }
         }
       };
+
+      // afterimages of where he just was, oldest first
+      const segsAll = [['hip', 'neck'], ['sh', 'e2'], ['e2', 'h2'], ['hip', 'k2'], ['k2', 'f2'], ['hip', 'k1'], ['k1', 'f1'], ['sh', 'e1'], ['e1', 'h1']];
+      for (const g of this.ghosts) {
+        const u = clamp((this.t - g.t) / GHOST_LIFE, 0, 1);
+        const GP = (q) => [g.x + (q[0] + g.shift[0]) * s, g.y + (q[1] + g.shift[1]) * s];
+        ctx.globalAlpha = 0.55 * (1 - u);
+        for (const [a, b] of segsAll) seg(GP(g.pts[a]), GP(g.pts[b]), W * (1 - 0.35 * u), ORANGE);
+        const hq = GP(g.pts.head);
+        oval(hq[0], hq[1], HEAD_R * s * (1 - 0.15 * u), HEAD_R * s * (1 - 0.15 * u), ORANGE, null);
+      }
+      ctx.globalAlpha = 1;
 
       for (const pr of this.props) if (BACK_PROPS.has(pr[0])) prop(pr);
 

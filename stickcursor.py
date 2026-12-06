@@ -37,6 +37,10 @@ SPEED = "#ffb27a"
 WATER = "#2f9be0"
 FOAM = "#c9f0ff"
 FOLDER = "#f2c14e"
+GHOST = ("#ff9a4d", "#ffbf8a", "#ffe0c4")   # afterimages, newest to oldest (the overlay has no alpha)
+BOLT = YELLOW
+# a lightning bolt, (across, along): base at the head, tip pointing away
+BOLT_SHAPE = ((0.3, 0.0), (1.0, 0.0), (0.65, 0.45), (1.0, 0.45), (0.2, 1.0), (0.45, 0.55), (0.1, 0.55))
 
 # bone lengths, in "design units" (scaled to pixels at draw time)
 HEAD_R, TORSO, UPPER, FORE, THIGH, SHIN = 5.0, 14.0, 9.0, 9.0, 9.0, 9.0
@@ -142,8 +146,14 @@ class Stick:
     MIN_WINDUP = 0.12                   # quick clicks still get a visible wind-up
     SLAM_DUR, KICK_DUR, PHEW_DUR = 0.42, 0.40, 0.9
 
-    def __init__(self, scale=1.25, idle_speed=1.0, pole_max=50.0):
+    GHOST_LIFE, GHOST_EVERY = 0.18, 0.03   # speedster afterimages: how long each lasts, how often one drops
+
+    def __init__(self, scale=1.25, idle_speed=1.0, pole_max=50.0, flash_speed=650.0):
         self.s = scale
+        self.flash_speed = flash_speed      # design units / second: faster than this, he's a speedster
+        self.flash = False
+        self.ghosts = []                    # afterimages left behind at top speed
+        self.ghost_reach = None             # px: keep afterimages this close (the overlay window is small)
         self.pole_max = pole_max
         self.idle_speed = idle_speed
         self.t = 0.0
@@ -367,6 +377,12 @@ class Stick:
                 cx, cy = self.pts[name]
                 self.pts[name] = (cx + (tx - cx) * a, cy + (ty - cy) * a)
 
+        # top speed: lightning on his head, afterimages left behind
+        self.flash = self.state == "run" and self.speed > self.flash_speed * (0.7 if self.flash else 1.0)
+        if self.flash and self.every("ghost", self.GHOST_EVERY):
+            self.ghosts.append({"t": t, "x": x, "y": y, "shift": self.shift, "pts": dict(self.pts)})
+        self.ghosts = [g for g in self.ghosts if t - g["t"] < self.GHOST_LIFE][-8:]
+
         for p in self.particles:
             p["age"] += dt
             p["vy"] += p.get("g", 0.0) * dt
@@ -479,6 +495,8 @@ class Stick:
             foot = lf[1] if math.cos(p) < 0 else lb[1]
             self.spawn("dust", self.abs(foot), (-f * 20 * self.s, -15 * self.s), 0.35, r=1.0)
         props = [("speed", hip, f, sp)] if sp > 0.3 else []
+        if self.flash:
+            props.append(("bolts", head, self.t))
         return (mk(hip, neck, sh, head, arm_ik(sh, (0, 0), f),
                    chain(sh, -0.9 * sw, UPPER, -0.9 * sw + 1.4, FORE, f), lf, lb),
                 "side", 26, props)
@@ -1125,6 +1143,20 @@ class Stick:
                     pts += P(add(hip, (math.sin(a) * 19 * f, math.cos(a) * 19)))
                 cv.create_line(*pts, width=max(2.0, 1.6 * s) + 2, fill=DARK, smooth=True, capstyle="round")
                 cv.create_line(*pts, width=max(2.0, 1.6 * s), fill=SPEED, smooth=True, capstyle="round")
+            elif kind == "bolts":                    # tiny lightning bolts crackling off his head
+                head, t = pr[1], pr[2]
+                rnd = random.Random(int(t * 18))     # re-rolls ~18 times a second: flicker
+                for i in (-1, 0, 1):
+                    if rnd.random() < 0.25:
+                        continue
+                    a = -PI / 2 + i * 1.05 + rnd.uniform(-0.3, 0.3)
+                    u = (math.cos(a), math.sin(a))
+                    n = (-u[1], u[0])
+                    base = add(head, mul(u, HEAD_R + 0.4))
+                    k = rnd.uniform(0.85, 1.15)
+                    poly = [v for across, along in BOLT_SHAPE
+                            for v in P(add(base, add(mul(u, along * 5.5 * k), mul(n, (across - 0.55) * 3.2 * k))))]
+                    cv.create_polygon(*poly, fill=BOLT, outline=DARK, width=max(1.0, 0.5 * s))
             elif kind == "spark":
                 c, t = pr[1], pr[2]
                 for i in range(4):
@@ -1132,6 +1164,7 @@ class Stick:
                     line(add(c, mul(u, 3.5)), add(c, mul(u, 6)), max(1.5, s) + 2, DARK)
                     line(add(c, mul(u, 3.5)), add(c, mul(u, 6)), max(1.5, s), YELLOW)
 
+        self.draw_ghosts(cv, ox, oy, W)
         for pr in self.props:
             if pr[0] in BACK_PROPS:
                 prop(pr)
@@ -1220,6 +1253,28 @@ class Stick:
                     pts = (x + ca * r1, y + sa * r1, x + ca * r2, y + sa * r2)
                     cv.create_line(*pts, width=W + 2, fill=DARK, capstyle="round")
                     cv.create_line(*pts, width=W, fill=YELLOW, capstyle="round")
+
+    def draw_ghosts(self, cv, ox, oy, W):
+        """Fading afterimages of where he just was, oldest first."""
+        s = self.s
+        segs = (("hip", "neck"), ("sh", "e2"), ("e2", "h2"), ("hip", "k2"), ("k2", "f2"),
+                ("hip", "k1"), ("k1", "f1"), ("sh", "e1"), ("e1", "h1"))
+        for g in self.ghosts:
+            u = clamp((self.t - g["t"]) / self.GHOST_LIFE, 0.0, 0.999)
+            gx, gy = g["x"], g["y"]
+            if self.ghost_reach:
+                dx, dy = gx - self.x, gy - self.y
+                d = math.hypot(dx, dy)
+                if d > self.ghost_reach:
+                    gx, gy = self.x + dx * self.ghost_reach / d, self.y + dy * self.ghost_reach / d
+            sx, sy, gp = g["shift"][0], g["shift"][1], g["pts"]
+            P = lambda p: (gx - ox + (p[0] + sx) * s, gy - oy + (p[1] + sy) * s)
+            col, w = GHOST[int(u * len(GHOST))], W * (1 - 0.35 * u)
+            for a, b in segs:
+                cv.create_line(*P(gp[a]), *P(gp[b]), width=w, fill=col, capstyle="round")
+            hx, hy = P(gp["head"])
+            r = HEAD_R * s * (1 - 0.15 * u)
+            cv.create_oval(hx - r, hy - r, hx + r, hy + r, fill=col, outline="")
 
     def draw_eyes(self, cv, hc):
         s, f, e = self.s, self.f, self.eyes
@@ -1573,6 +1628,7 @@ def run_overlay(scale, keep_pointer):
     inp.ready.wait(2)
     stick = Stick(s)
     stick.dbl_time = user32.GetDoubleClickTime() / 1000.0
+    stick.ghost_reach = half - 45 * s            # afterimages must fit in the overlay window
     restore_cursors()                    # in case a previous run died with the dot installed
     if not keep_pointer:
         hide_pointer(True)
@@ -1734,6 +1790,9 @@ def gallery_demos():
             return dict(x=cx + 12 * s, y=cy - 6 * s, lmb=any(i * 0.18 <= u < i * 0.18 + 0.06 for i in range(n)))
         return f
 
+    def flash(T, dt, cx, cy, s):
+        return dict(x=cx + tri(T / 0.9) * 55 * s, y=cy - 6 * s)
+
     def idle(T, dt, cx, cy, s):
         u = T % 16.0
         jig = math.sin((u - 15) / 0.4 * PI) * 25 if 15 < u < 15.4 else 0.0
@@ -1746,6 +1805,7 @@ def gallery_demos():
         ("Ctrl+scroll up: mime pulls a rope", zoomer(1), {}),
         ("Ctrl+scroll down: PANIC!", zoomer(-1), {}),
         ("Run: follows your direction", run, {}),
+        ("Very fast: speedster", flash, {"flash_speed": 200.0}),
         ("Fast vertical: hang on!", dangle, {}),
         ("Click & hold, release: SLAM", slam, {}),
         ("Quick clicks", taps, {}),
