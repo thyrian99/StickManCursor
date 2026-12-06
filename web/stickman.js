@@ -29,7 +29,7 @@
   const WATER = '#2f9be0', FOAM = '#c9f0ff';
   // a lightning bolt, [across, along]: base at the head, tip pointing away
   const BOLT_SHAPE = [[0.3, 0], [1, 0], [0.65, 0.45], [1, 0.45], [0.2, 1], [0.45, 0.55], [0.1, 0.55]];
-  const GHOST_LIFE = 0.18, GHOST_EVERY = 0.03, FLASH_SPEED = 650;   // speedster: design units / second
+  const GHOST_LIFE = 0.5, GHOST_EVERY = 0.03, FLASH_SPEED = 1300;   // speedster: design units / second
 
   // bone lengths in design units (scaled to pixels at draw time)
   const HEAD_R = 5, TORSO = 14, UPPER = 9, FORE = 9, THIGH = 9, SHIN = 9;
@@ -347,7 +347,7 @@
         for (const n in this.pts) copy[n] = this.pts[n].slice();
         this.ghosts.push({ t, x, y, shift: this.shift.slice(), pts: copy });
       }
-      this.ghosts = this.ghosts.filter((g) => t - g.t < GHOST_LIFE).slice(-8);
+      this.ghosts = this.ghosts.filter((g) => t - g.t < GHOST_LIFE).slice(-24);
 
       for (const p of this.particles) {
         p.age += dt;

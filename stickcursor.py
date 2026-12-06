@@ -146,9 +146,9 @@ class Stick:
     MIN_WINDUP = 0.12                   # quick clicks still get a visible wind-up
     SLAM_DUR, KICK_DUR, PHEW_DUR = 0.42, 0.40, 0.9
 
-    GHOST_LIFE, GHOST_EVERY = 0.18, 0.03   # speedster afterimages: how long each lasts, how often one drops
+    GHOST_LIFE, GHOST_EVERY = 0.5, 0.03   # speedster afterimages: how long each lasts, how often one drops
 
-    def __init__(self, scale=1.25, idle_speed=1.0, pole_max=50.0, flash_speed=650.0):
+    def __init__(self, scale=1.25, idle_speed=1.0, pole_max=50.0, flash_speed=1300.0):
         self.s = scale
         self.flash_speed = flash_speed      # design units / second: faster than this, he's a speedster
         self.flash = False
@@ -381,7 +381,7 @@ class Stick:
         self.flash = self.state == "run" and self.speed > self.flash_speed * (0.7 if self.flash else 1.0)
         if self.flash and self.every("ghost", self.GHOST_EVERY):
             self.ghosts.append({"t": t, "x": x, "y": y, "shift": self.shift, "pts": dict(self.pts)})
-        self.ghosts = [g for g in self.ghosts if t - g["t"] < self.GHOST_LIFE][-8:]
+        self.ghosts = [g for g in self.ghosts if t - g["t"] < self.GHOST_LIFE][-24:]
 
         for p in self.particles:
             p["age"] += dt
@@ -1259,14 +1259,15 @@ class Stick:
         s = self.s
         segs = (("hip", "neck"), ("sh", "e2"), ("e2", "h2"), ("hip", "k2"), ("k2", "f2"),
                 ("hip", "k1"), ("k1", "f1"), ("sh", "e1"), ("e1", "h1"))
-        for g in self.ghosts:
+        far = max((math.hypot(g["x"] - self.x, g["y"] - self.y) for g in self.ghosts), default=0.0)
+        squeeze = self.ghost_reach / far if self.ghost_reach and far > self.ghost_reach else 1.0
+        ghosts = self.ghosts
+        if squeeze < 1.0 and len(ghosts) > 6:        # squeezed: thin it out so it doesn't smear
+            k = len(ghosts) / 6
+            ghosts = [ghosts[min(len(ghosts) - 1, int(i * k))] for i in range(6)]
+        for g in ghosts:               # (squeeze keeps the whole trail, evenly spaced, inside the overlay)
             u = clamp((self.t - g["t"]) / self.GHOST_LIFE, 0.0, 0.999)
-            gx, gy = g["x"], g["y"]
-            if self.ghost_reach:
-                dx, dy = gx - self.x, gy - self.y
-                d = math.hypot(dx, dy)
-                if d > self.ghost_reach:
-                    gx, gy = self.x + dx * self.ghost_reach / d, self.y + dy * self.ghost_reach / d
+            gx, gy = self.x + (g["x"] - self.x) * squeeze, self.y + (g["y"] - self.y) * squeeze
             sx, sy, gp = g["shift"][0], g["shift"][1], g["pts"]
             P = lambda p: (gx - ox + (p[0] + sx) * s, gy - oy + (p[1] + sy) * s)
             col, w = GHOST[int(u * len(GHOST))], W * (1 - 0.35 * u)
@@ -1611,7 +1612,7 @@ def run_overlay(scale, keep_pointer):
     root.attributes("-topmost", True)
     root.attributes("-transparentcolor", KEY)
     root.config(bg=KEY)
-    half = int(100 * s)
+    half = int(140 * s)                  # room for the speedster's afterimages
     size = half * 2
     cv = tk.Canvas(root, width=size, height=size, bg=KEY, highlightthickness=0, bd=0)
     cv.pack()
