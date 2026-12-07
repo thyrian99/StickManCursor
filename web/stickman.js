@@ -27,6 +27,10 @@
   const PENCIL = '#f7c948', WOOD = '#f3d1a0', PINK = '#ff8fa3', WHEEL = '#ffd2a6', POLE = '#d6dbe1';
   const POLE_HI = '#ffffff', POLE_MARK = '#8d96a1', DUST = '#e9d6c4', BRASS = '#c08a3e', SPEED = '#ffb27a';
   const WATER = '#2f9be0', FOAM = '#c9f0ff';
+  // a lightning bolt, [across, along]: base at the head, tip pointing away
+  const BOLT_SHAPE = [[0.3, 0], [1, 0], [0.65, 0.45], [1, 0.45], [0.2, 1], [0.45, 0.55], [0.1, 0.55]];
+  const GHOST_LIFE = 0.5, GHOST_EVERY = 0.03, FLASH_SPEED = 1300;
+  const STRIKE_LIVE = 0.4, STRIKE_FADE = 1.0;   // a strike crackles, then its afterimage fades   // speedster: design units / second
 
   // bone lengths in design units (scaled to pixels at draw time)
   const HEAD_R = 5, TORSO = 14, UPPER = 9, FORE = 9, THIGH = 9, SHIN = 9;
@@ -43,6 +47,15 @@
   const uniform = (a, b) => a + Math.random() * (b - a);
   const choice = (arr) => arr[floor(Math.random() * arr.length)];
   const pmod = (a, b) => ((a % b) + b) % b;
+  function seeded(seed) {           // small deterministic PRNG, so the bolts flicker at a steady rate
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
 
   // two bones by absolute angle: 0 = straight down, + = toward facing
   function chain(root, a1, l1, a2, l2, f) {
@@ -91,6 +104,32 @@
     k1: [2.5, 5, 19.5], f1: [-2.8, 1, 24], k2: [2.5, -5, 21], f2: [-2.8, -1, 26],
   };
   const RUN_ON = 110, RUN_OFF = 50, MIN_WINDUP = 0.12, SLAM_DUR = 0.42, KICK_DUR = 0.4, PHEW_DUR = 0.9;
+
+  // a jagged lightning bolt (design units, tip at 0,0, top h above) plus a couple of forks
+  function strikeShape(seed, h) {
+    const rnd = seeded(seed);
+    const n = 8, main = [];
+    for (let i = 0; i <= n; i++) {
+      const k = i / n;
+      const jag = i === n ? 0 : (rnd() * 2 - 1) * h * 0.09 * (0.4 + 0.6 * (1 - k));
+      main.push([jag, -h * (1 - k)]);
+    }
+    const starts = [2, 3, 4, 5];
+    const forks = [];
+    for (let j = 0; j < 2; j++) {
+      const i = starts.splice(floor(rnd() * starts.length), 1)[0];
+      let [x, y] = main[i];
+      const d = rnd() < 0.5 ? -1 : 1;
+      const fork = [[x, y]];
+      for (let m = 0; m < 3; m++) {
+        x += d * h * (0.05 + rnd() * 0.03);
+        y += h * (0.06 + rnd() * 0.04);
+        fork.push([x, y]);
+      }
+      forks.push(fork);
+    }
+    return [main, forks];
+  }
 
   // ---------------------------------------------------------------- the little guy
   class Stick {
@@ -151,6 +190,9 @@
       this.approach = 0;
       this.mime = this.mimeTarget = 0;
       this.kscale = 1;
+      this.flash = false;               // top speed: lightning on his head
+      this.trail = false;               // twice that: leave afterimages and lightning strikes
+      this.ghosts = [];                 // afterimages left behind at top speed
     }
 
     get hideDot() { return NO_DOT.has(this.state); }
@@ -326,6 +368,16 @@
         }
       }
 
+      // top speed: lightning on his head, afterimages left behind
+      this.flash = this.state === 'run' && this.speed > FLASH_SPEED * (this.flash ? 0.7 : 1);
+      this.trail = this.flash && this.speed > 2 * FLASH_SPEED * (this.trail ? 0.85 : 1);
+      if (this.trail && this.every('ghost', GHOST_EVERY)) {
+        const copy = {};
+        for (const n in this.pts) copy[n] = this.pts[n].slice();
+        this.ghosts.push({ t, x, y, shift: this.shift.slice(), pts: copy });
+      }
+      this.ghosts = this.ghosts.filter((g) => t - g.t < GHOST_LIFE).slice(-24);
+
       for (const p of this.particles) {
         p.age += dt;
         p.vy += (p.g || 0) * dt;
@@ -415,7 +467,29 @@
         legIk(hip, [hip[0] + 17.5 * f, g - 1.5], f), legIk(hip, [hip[0] + 13 * f, g - 1.5], f)), 'closed', 5, []];
     }
 
+    pose_sprint() {              // top speed: classic speedster form - leaning in, arms pumping, legs a blur
+      const f = this.f, t = this.t;
+      const p = t * 30;
+      const hip = [-13 * f, 13.5 - fabs(sin(p)) * 1.2];
+      const [neck, sh, head] = body(hip, 0.7, f);       // head first at the pointer
+      const arm = (ph) => {      // elbows bent, fists driving up past the face and back past the hip
+        const ua = 0.3 + 1.1 * sin(ph);
+        return chain(sh, ua, UPPER, ua + 1.5, FORE, f);
+      };
+      const leg = (ph) => {      // long reach forward, knee driving through
+        const th = 0.35 + 0.95 * sin(ph);
+        return chain(hip, th, THIGH, th - (0.2 + 1.2 * max(0, cos(ph))), SHIN, f);
+      };
+      if (this.trail && this.every('strike', 0.08) && Math.random() < 0.65) {   // lightning strikes behind
+        this.spawn('strike', this.abs([hip[0] - f * uniform(12, 30), 32]), [0, 0], STRIKE_LIVE + STRIKE_FADE,
+          { h: uniform(70, 95), seed: floor(Math.random() * 2 ** 30) });
+      }
+      return [mk(hip, neck, sh, head, arm(p + PI), arm(p), leg(p), leg(p + PI)), 'strain', 45,
+        [['speed', hip, f, 1], ['bolts', head, t]]];
+    }
+
     pose_run() {                 // carrying the pointer like a torch
+      if (this.flash) return this.pose_sprint();
       const f = this.f, p = this.runPhase;
       const sp = clamp(this.speed / 900, 0, 1);
       const hip = [-13 * f, 15 - fabs(sin(p)) * 1.6];
@@ -1072,6 +1146,17 @@
           }
           smoothLine(pts, max(2, 1.6 * s) + 2, DARK);
           smoothLine(pts, max(2, 1.6 * s), SPEED);
+        } else if (kind === 'bolts') {                     // tiny lightning bolts crackling off his head
+          const head = pr[1], rnd = seeded(floor(pr[2] * 18));   // re-rolls ~18 times a second: flicker
+          for (const i of [-1, 0, 1]) {
+            if (rnd() < 0.25) continue;
+            const a = -PI / 2 + i * 1.05 + (rnd() - 0.5) * 0.6;
+            const u = [cos(a), sin(a)], n = [-u[1], u[0]];
+            const base = add(head, mul(u, HEAD_R + 0.4));
+            const k = 0.85 + rnd() * 0.3;
+            poly(BOLT_SHAPE.map(([across, along]) => P(add(base, add(mul(u, along * 5.5 * k), mul(n, (across - 0.55) * 3.2 * k))))),
+              YELLOW, DARK, max(1, 0.5 * s));
+          }
         } else if (kind === 'spark') {
           const c = pr[1], t = pr[2];
           for (let i = 0; i < 4; i++) {
@@ -1081,6 +1166,53 @@
           }
         }
       };
+
+      // afterimages of where he just was, oldest first
+      const segsAll = [['hip', 'neck'], ['sh', 'e2'], ['e2', 'h2'], ['hip', 'k2'], ['k2', 'f2'], ['hip', 'k1'], ['k1', 'f1'], ['sh', 'e1'], ['e1', 'h1']];
+      for (const g of this.ghosts) {
+        const u = clamp((this.t - g.t) / GHOST_LIFE, 0, 1);
+        const GP = (q) => [g.x + (q[0] + g.shift[0]) * s, g.y + (q[1] + g.shift[1]) * s];
+        ctx.globalAlpha = 0.55 * (1 - u);
+        for (const [a, b] of segsAll) seg(GP(g.pts[a]), GP(g.pts[b]), W * (1 - 0.35 * u), ORANGE);
+        const hq = GP(g.pts.head);
+        oval(hq[0], hq[1], HEAD_R * s * (1 - 0.15 * u), HEAD_R * s * (1 - 0.15 * u), ORANGE, null);
+      }
+      ctx.globalAlpha = 1;
+
+      // lightning strikes hitting the ground behind him
+      for (const q of this.particles) {
+        if (q.k !== 'strike') continue;
+        const fading = q.age >= STRIKE_LIVE;
+        if (!fading && floor(q.age * 30) % 3 === 2) continue;           // strobe
+        const [main, forks] = strikeShape(q.seed, q.h);
+        const u = fading ? min(1, (q.age - STRIKE_LIVE) / STRIKE_FADE) : 0;
+        const w = max(3.2, 2.1 * s) * (1 - 0.4 * u);
+        const path = (pts, width, col) => {
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'miter';
+          ctx.lineWidth = width;
+          ctx.strokeStyle = col;
+          ctx.beginPath();
+          pts.forEach(([px, py], i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, q.x + px * s, q.y + py * s));
+          ctx.stroke();
+        };
+        ctx.globalAlpha = fading ? 0.75 * (1 - u) : 1;                    // afterimage: a golden glow fading away
+        for (const [pts, kw] of [[main, 1]].concat(forks.map((fk) => [fk, 0.55]))) {
+          path(pts, w * kw + 2.5, fading ? '#e0a400' : DARK);
+          path(pts, w * kw, YELLOW);
+        }
+        if (!fading) path(main, max(1, w * 0.35), '#fff');
+        ctx.globalAlpha = 1;
+        ctx.lineJoin = 'round';
+        if (q.age < 0.14) {                // flash where it hits the ground
+          for (const a of [-2.8, -2.2, -1.57, -0.94, -0.35]) {
+            const d = [cos(a), sin(a)];
+            const a1 = [q.x + d[0] * 2.5 * s, q.y + d[1] * 2.5 * s], a2 = [q.x + d[0] * 8 * s, q.y + d[1] * 8 * s];
+            seg(a1, a2, w * 0.7 + 2, DARK);
+            seg(a1, a2, w * 0.7, YELLOW);
+          }
+        }
+      }
 
       for (const pr of this.props) if (BACK_PROPS.has(pr[0])) prop(pr);
 
