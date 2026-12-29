@@ -24,9 +24,6 @@ KEY = "#010101"        # colour-key for the transparent overlay window (never dr
 YELLOW = "#ffd23f"
 SWEAT = "#7fd3ff"
 RED = "#e8322b"
-PENCIL = "#f7c948"
-WOOD = "#f3d1a0"
-PINK = "#ff8fa3"
 WHEEL = "#ffd2a6"
 POLE = "#d6dbe1"
 POLE_HI = "#ffffff"
@@ -37,11 +34,6 @@ SPEED = "#ffb27a"
 WATER = "#2f9be0"
 FOAM = "#c9f0ff"
 FOLDER = "#f2c14e"
-GHOST = ("#ff9a4d", "#ffbf8a", "#ffe0c4")   # afterimages, newest to oldest (the overlay has no alpha)
-STRIKE_GHOST = ("#f6cf5a", "#f8df95", "#fbeccb")   # a strike's fading afterimage, newest to oldest
-BOLT = YELLOW
-# a lightning bolt, (across, along): base at the head, tip pointing away
-BOLT_SHAPE = ((0.3, 0.0), (1.0, 0.0), (0.65, 0.45), (1.0, 0.45), (0.2, 1.0), (0.45, 0.55), (0.1, 0.55))
 
 # bone lengths, in "design units" (scaled to pixels at draw time)
 HEAD_R, TORSO, UPPER, FORE, THIGH, SHIN = 5.0, 14.0, 9.0, 9.0, 9.0, 9.0
@@ -130,36 +122,15 @@ def outlined_text(cv, x, y, txt, px, fill=ORANGE):
 
 # cursor shape (as reported by Windows) -> pose
 SHAPE_STATE = {
-    "ibeam": "pencil", "hand": "point", "pin": "point", "person": "point", "up": "point",
+    "ibeam": "ibeam", "hand": "point", "pin": "point", "person": "point", "up": "point",
     "no": "nope", "we": "stretch_we", "ns": "stretch_ns", "nwse": "stretch_nwse",
     "nesw": "stretch_nesw", "sizeall": "flex", "help": "huh", "cross": "aim",
     "appstarting": "jacks", "wait": "hamster",
 }
 # states where the precision dot is hidden: the figure alone marks the spot
-NO_DOT_STATES = {"climb", "slide", "pencil", "hamster", "mime", "panic", "stand", "tap", "sit", "sleep"}
+NO_DOT_STATES = {"climb", "slide", "ibeam", "hamster", "mime", "panic", "stand", "tap", "sit", "sleep"}
 BACK_PROPS = {"wheel", "pole", "nosign", "cross"}
-MID_PROPS = {"pencil"}          # drawn between the back arm and the rest of him (he holds it from behind)
-
-
-def strike_shape(seed, h):
-    """A jagged lightning bolt (design units, tip at 0,0, top h above) plus a couple of forks."""
-    rnd = random.Random(seed)
-    n = 8
-    main = []
-    for i in range(n + 1):
-        k = i / n
-        jag = 0.0 if i == n else rnd.uniform(-1.0, 1.0) * h * 0.09 * (0.4 + 0.6 * (1 - k))
-        main.append((jag, -h * (1 - k)))
-    forks = []
-    for i in rnd.sample(range(2, n - 2), 2):
-        x, y = main[i]
-        d = rnd.choice((-1, 1))
-        fork = [(x, y)]
-        for j in range(3):
-            x, y = x + d * h * rnd.uniform(0.05, 0.08), y + h * rnd.uniform(0.06, 0.1)
-            fork.append((x, y))
-        forks.append(fork)
-    return main, forks
+SOLO_PROPS = {"ibeam"}         # drawn instead of him
 
 
 # ------------------------------------------------------------------ the little guy
@@ -168,16 +139,10 @@ class Stick:
     MIN_WINDUP = 0.12                   # quick clicks still get a visible wind-up
     SLAM_DUR, KICK_DUR, PHEW_DUR = 0.42, 0.40, 0.9
 
-    GHOST_LIFE, GHOST_EVERY = 0.5, 0.03
-    STRIKE_LIVE, STRIKE_FADE = 0.4, 1.0     # a strike crackles, then its afterimage fades   # speedster afterimages: how long each lasts, how often one drops
-
     def __init__(self, scale=1.25, idle_speed=1.0, pole_max=50.0, flash_speed=1300.0):
         self.s = scale
         self.flash_speed = flash_speed      # design units / second: faster than this, he's a speedster
         self.flash = False
-        self.trail = False                  # twice the speedster speed: leave afterimages and lightning strikes
-        self.ghosts = []                    # afterimages left behind at top speed
-        self.serial = 0                     # ids for afterimages and strikes (the overlay redraws them by id)
         self.pole_max = pole_max
         self.idle_speed = idle_speed
         self.t = 0.0
@@ -401,13 +366,7 @@ class Stick:
                 cx, cy = self.pts[name]
                 self.pts[name] = (cx + (tx - cx) * a, cy + (ty - cy) * a)
 
-        # top speed: lightning on his head, afterimages left behind
-        self.flash = self.state == "run" and self.speed > self.flash_speed * (0.7 if self.flash else 1.0)
-        self.trail = self.flash and self.speed > 2 * self.flash_speed * (0.85 if self.trail else 1.0)
-        if self.trail and self.every("ghost", self.GHOST_EVERY):
-            self.serial += 1
-            self.ghosts.append({"id": self.serial, "t": t, "x": x, "y": y, "shift": self.shift, "pts": dict(self.pts)})
-        self.ghosts = [g for g in self.ghosts if t - g["t"] < self.GHOST_LIFE][-24:]
+        self.flash = self.state == "run" and self.speed > self.flash_speed * (0.7 if self.flash else 1.0)   # top speed
 
         for p in self.particles:
             p["age"] += dt
@@ -524,12 +483,8 @@ class Stick:
             th = 0.35 + 0.95 * math.sin(ph)
             return chain(hip, th, THIGH, th - (0.2 + 1.2 * max(0.0, math.cos(ph))), SHIN, f)
 
-        if self.trail and self.every("strike", 0.08) and random.random() < 0.65:   # lightning strikes behind
-            self.spawn("strike", self.abs((hip[0] - f * random.uniform(12, 30), 32.0)),
-                       life=self.STRIKE_LIVE + self.STRIKE_FADE, h=random.uniform(70, 95),
-                       seed=random.randrange(1 << 30), id=self.next_id())
         return (mk(hip, neck, sh, head, arm(p + PI), arm(p), leg(p), leg(p + PI)), "strain", 45,
-                [("speed", hip, f, 1.0), ("bolts", head, t)])
+                [("speed", hip, f, 1.0)])
 
     def pose_run(self):          # carrying the pointer like a torch
         if self.flash:
@@ -937,14 +892,8 @@ class Stick:
             self.spawn("dust", self.abs((0.0, 5.0)), (random.uniform(-8, 8) * self.s, -20 * self.s), 0.35, r=0.6)
         return pts, eyes, 40, [("pole_wrap", -42 - self.pole_vis, th * 5, 46)]
 
-    def pose_pencil(self):       # text I-beam: scribbling with a giant pencil
-        t, f = self.t, self.f
-        u = rot(norm((-0.25 * f, -1.0)), math.sin(t * 16) * 0.06)
-        hip = (-16 * f, 6 + math.sin(t * 2) * 0.3)
-        neck, sh, head = body(hip, 0.05, f)
-        return (mk(hip, neck, sh, head, arm_ik(sh, mul(u, 8), f), arm_ik(sh, mul(u, 13), f),
-                   chain(hip, 0.2, THIGH, 0.1, SHIN, f), chain(hip, -0.2, THIGH, -0.1, SHIN, f)),
-                "side", 18, [("pencil", u)])
+    def pose_ibeam(self):        # text I-beam: a plain orange I-beam; he waits out of sight in his standing pose
+        return self.pose_stand()[0], "side", 18, [("ibeam",)]
 
     def pose_point(self):        # link hand: hopping, pointing, very excited
         t, f = self.t, self.f
@@ -1055,10 +1004,7 @@ class Stick:
         return mk(hip, neck, sh, head, arm(1), arm(-1), leg(1), leg(-1)), "front", 30, []
 
     # ---------------------------------------------------------- drawing
-    def render(self, cv, ox=0.0, oy=0.0, trail=True):
-        """Draw him. trail=False leaves out the speedster trail (the overlay draws it in its own window)."""
-        if trail:
-            self.render_trail(cv, ox, oy)
+    def render(self, cv, ox=0.0, oy=0.0):
         if not self.visible or self.pts is None:
             return
         s = self.s
@@ -1115,18 +1061,13 @@ class Stick:
 
         def prop_more(pr):
             kind = pr[0]
-            if kind == "pencil":
-                u = pr[1]
-                n = (-u[1], u[0])
-                tip, wood, top = (0, 0), mul(u, 4.5), mul(u, 26)
-                rub = mul(u, 22.5)
-                line(wood, top, W * 2.0 + 2, DARK)
-                line(wood, rub, W * 2.0, PENCIL)
-                line(rub, top, W * 2.0, PINK)
-                cv.create_polygon(*P(tip), *P(add(wood, mul(n, 2.2))), *P(add(wood, mul(n, -2.2))),
-                                  fill=WOOD, outline=DARK, width=max(1.0, s * 0.8))
-                g = mul(u, 1.8)
-                cv.create_polygon(*P(tip), *P(add(g, mul(n, 0.9))), *P(add(g, mul(n, -0.9))), fill=DARK, outline=DARK)
+            if kind == "ibeam":                      # centred on the pointer itself, never nudged off a wall
+                w = max(2.0, 1.6 * s)
+                bars = (((0, -9), (0, 9)), ((-3, -9), (3, -9)), ((-3, 9), (3, 9)))
+                for width, col in ((w + (OW - W), DARK), (w, ORANGE)):
+                    for (ax, ay), (bx, by) in bars:
+                        cv.create_line(hx + ax * s, hy + ay * s, hx + bx * s, hy + by * s,
+                                       width=width, fill=col, capstyle="round")
             elif kind == "nosign":
                 circle((0, 0), 7, outline=DARK, width=2.2 * s + 2)
                 line((-4.9, -4.9), (4.9, 4.9), 2.2 * s + 2, DARK)
@@ -1193,20 +1134,6 @@ class Stick:
                     pts += P(add(hip, (math.sin(a) * 19 * f, math.cos(a) * 19)))
                 cv.create_line(*pts, width=max(2.0, 1.6 * s) + 2, fill=DARK, smooth=True, capstyle="round")
                 cv.create_line(*pts, width=max(2.0, 1.6 * s), fill=SPEED, smooth=True, capstyle="round")
-            elif kind == "bolts":                    # tiny lightning bolts crackling off his head
-                head, t = pr[1], pr[2]
-                rnd = random.Random(int(t * 18))     # re-rolls ~18 times a second: flicker
-                for i in (-1, 0, 1):
-                    if rnd.random() < 0.25:
-                        continue
-                    a = -PI / 2 + i * 1.05 + rnd.uniform(-0.3, 0.3)
-                    u = (math.cos(a), math.sin(a))
-                    n = (-u[1], u[0])
-                    base = add(head, mul(u, HEAD_R + 0.4))
-                    k = rnd.uniform(0.85, 1.15)
-                    poly = [v for across, along in BOLT_SHAPE
-                            for v in P(add(base, add(mul(u, along * 5.5 * k), mul(n, (across - 0.55) * 3.2 * k))))]
-                    cv.create_polygon(*poly, fill=BOLT, outline=DARK, width=max(1.0, 0.5 * s))
             elif kind == "spark":
                 c, t = pr[1], pr[2]
                 for i in range(4):
@@ -1226,7 +1153,11 @@ class Stick:
         hc = P(p["head"])
         r, o = HEAD_R * s * self.kscale, (OW - W) / 2
 
+        solo = any(pr[0] in SOLO_PROPS for pr in self.props)
+
         def figure(segs, head):
+            if solo:
+                return
             for a, b in segs:
                 line(a, b, OW, DARK)
             if head:
@@ -1239,14 +1170,7 @@ class Stick:
                 self.draw_eyes(cv, hc)
 
         wrap = next((pr for pr in self.props if pr[0] == "pole_wrap"), None)
-        mid = [pr for pr in self.props if pr[0] in MID_PROPS]
-        if mid:                       # back arm, then the prop over its hand, then the rest of him
-            back_arm = (("sh", "e2"), ("e2", "h2"))
-            figure([(p[a], p[b]) for a, b in back_arm], False)
-            for pr in mid:
-                prop(pr)
-            figure([(p[a], p[b]) for a, b in core + limbs if (a, b) not in back_arm], True)
-        elif wrap and self.slide_z:     # split every bone where it passes the pole: back part, pole, front part
+        if wrap and self.slide_z:     # split every bone where it passes the pole: back part, pole, front part
             z = self.slide_z
             back, front = [], []
             for a, b in core + limbs:
@@ -1271,15 +1195,13 @@ class Stick:
                 cv.create_oval(fx - fr, fy - fr, fx + fr, fy + fr, fill=ORANGE, outline=DARK, width=max(1.0, 0.7 * s))
 
         for pr in self.props:
-            if pr[0] not in BACK_PROPS and pr[0] not in MID_PROPS:     # mid props were drawn with the figure
+            if pr[0] not in BACK_PROPS:
                 prop(pr)
 
         for q in self.particles:
             u = q["age"] / q["life"]
             x, y = q["x"] - ox, q["y"] - oy
             k = q["k"]
-            if k == "strike":
-                continue             # drawn behind him, with the afterimages
             if k == "dust":
                 rr = s * (1.2 + 2.8 * u) * q["r"]
                 cv.create_oval(x - rr, y - rr, x + rr, y + rr, fill=DUST, outline=DARK)
@@ -1304,75 +1226,6 @@ class Stick:
                     pts = (x + ca * r1, y + sa * r1, x + ca * r2, y + sa * r2)
                     cv.create_line(*pts, width=W + 2, fill=DARK, capstyle="round")
                     cv.create_line(*pts, width=W, fill=YELLOW, capstyle="round")
-
-    def next_id(self):
-        self.serial += 1
-        return self.serial
-
-    @property
-    def has_trail(self):
-        return bool(self.ghosts) or any(q["k"] == "strike" for q in self.particles)
-
-    def render_trail(self, cv, ox=0.0, oy=0.0):
-        """The speedster trail, where it happened on screen: afterimages, then lightning strikes."""
-        for g in self.ghosts:
-            self.draw_ghost(cv, g, ox, oy)
-        for q in self.particles:
-            if q["k"] == "strike":
-                self.draw_strike(cv, q, ox, oy)
-
-    # Each afterimage / strike looks the same until its key changes, so the overlay only redraws it then.
-    def ghost_key(self, g):
-        return int(clamp((self.t - g["t"]) / self.GHOST_LIFE, 0.0, 0.999) * len(GHOST))
-
-    def strike_key(self, q):
-        if q["age"] < self.STRIKE_LIVE:
-            return ("live", int(q["age"] * 30) % 3 == 2, q["age"] < 0.14)     # strobe, ground flash
-        return ("fade", int(min(0.999, (q["age"] - self.STRIKE_LIVE) / self.STRIKE_FADE) * len(STRIKE_GHOST)))
-
-    def draw_ghost(self, cv, g, ox, oy, tag=""):
-        """A fading afterimage of where he just was."""
-        s = self.s
-        step = self.ghost_key(g)
-        u = (step + 0.5) / len(GHOST)
-        sx, sy, gp = g["shift"][0], g["shift"][1], g["pts"]
-        P = lambda p: (g["x"] - ox + (p[0] + sx) * s, g["y"] - oy + (p[1] + sy) * s)
-        col, w = GHOST[step], max(2.0, 2.3 * s) * (1 - 0.35 * u)
-        for a, b in (("hip", "neck"), ("sh", "e2"), ("e2", "h2"), ("hip", "k2"), ("k2", "f2"),
-                     ("hip", "k1"), ("k1", "f1"), ("sh", "e1"), ("e1", "h1")):
-            cv.create_line(*P(gp[a]), *P(gp[b]), width=w, fill=col, capstyle="round", tags=tag)
-        hx, hy = P(gp["head"])
-        r = HEAD_R * s * (1 - 0.15 * u)
-        cv.create_oval(hx - r, hy - r, hx + r, hy + r, fill=col, outline="", tags=tag)
-
-    def draw_strike(self, cv, q, ox, oy, tag=""):
-        """A lightning strike where it hit the ground, then its fading afterimage."""
-        s = self.s
-        key = self.strike_key(q)
-        x, y = q["x"] - ox, q["y"] - oy
-        main, forks = strike_shape(q["seed"], q["h"])
-        paths = [(main, 1.0)] + [(fk, 0.55) for fk in forks]
-        flat = lambda path: [v for px, py in path for v in (x + px * s, y + py * s)]
-        w = max(3.2, 2.1 * s)
-        line = lambda pts, width, col: cv.create_line(*pts, width=width, fill=col, capstyle="round",
-                                                      joinstyle="miter", tags=tag)
-        if key[0] == "fade":                     # afterimage, fading over STRIKE_FADE
-            u = (key[1] + 0.5) / len(STRIKE_GHOST)
-            for path, k_w in paths:
-                line(flat(path), w * k_w * (1 - 0.4 * u), STRIKE_GHOST[key[1]])
-            return
-        if key[1]:
-            return                               # strobe: off this beat
-        for path, k_w in paths:
-            line(flat(path), w * k_w + 2.5, DARK)
-            line(flat(path), w * k_w, BOLT)
-        line(flat(main), max(1.0, w * 0.35), "white")
-        if key[2]:                               # flash where it hits the ground
-            for a in (-2.8, -2.2, -1.57, -0.94, -0.35):
-                d = (math.cos(a), math.sin(a))
-                seg = [x + d[0] * 2.5 * s, y + d[1] * 2.5 * s, x + d[0] * 8 * s, y + d[1] * 8 * s]
-                line(seg, w * 0.7 + 2, DARK)
-                line(seg, w * 0.7, BOLT)
 
     def draw_eyes(self, cv, hc):
         s, f, e = self.s, self.f, self.eyes
@@ -1725,50 +1578,6 @@ def run_overlay(scale, keep_pointer):
 
     hwnd = click_through(root)
 
-    # The speedster trail (afterimages, lightning strikes) stays where it happened on screen, so it gets
-    # its own click-through window covering every monitor, under the little window that follows the cursor.
-    def virtual_screen():
-        return tuple(user32.GetSystemMetrics(i) for i in (76, 77, 78, 79))   # SM_X/Y/CX/CYVIRTUALSCREEN
-
-    vscr = [virtual_screen(), 0.0]
-    troot = tk.Toplevel(root)
-    troot.withdraw()
-    troot.title("StickManCursor trail")
-    troot.overrideredirect(True)
-    troot.attributes("-topmost", True)
-    troot.attributes("-transparentcolor", KEY)
-    troot.config(bg=KEY)
-    vx, vy, vw, vh = vscr[0]
-    tcv = tk.Canvas(troot, width=vw, height=vh, bg=KEY, highlightthickness=0, bd=0)
-    tcv.pack()
-    troot.geometry(f"{vw}x{vh}+{vx}+{vy}")
-    troot.deiconify()
-    troot.update()
-    click_through(troot)
-    drawn = {}                       # afterimage / strike id -> the look it was last drawn with
-
-    def draw_trail():
-        """Redraw only the afterimages and strikes whose look changed: the window is huge, repaints are not free."""
-        ox, oy = vscr[0][0], vscr[0][1]
-        alive = {}
-        for g in stick.ghosts:
-            tag, key = f"g{g['id']}", stick.ghost_key(g)
-            alive[tag] = key
-            if drawn.get(tag) != key:
-                tcv.delete(tag)
-                stick.draw_ghost(tcv, g, ox, oy, tag)
-        for q in stick.particles:
-            if q["k"] == "strike":
-                tag, key = f"s{q['id']}", stick.strike_key(q)
-                alive[tag] = key
-                if drawn.get(tag) != key:
-                    tcv.delete(tag)
-                    stick.draw_strike(tcv, q, ox, oy, tag)
-        for tag in drawn.keys() - alive.keys():
-            tcv.delete(tag)
-        drawn.clear()
-        drawn.update(alive)
-
     inp = Input()
     inp.start()
     inp.ready.wait(2)
@@ -1837,18 +1646,7 @@ def run_overlay(scale, keep_pointer):
             set_pointer("blank" if stick.hide_dot else "dot")
         ox, oy = x - half, y - half
         cv.delete("all")
-        stick.render(cv, ox, oy, trail=False)
-        if now - vscr[1] > 2.0:                          # monitors added / rearranged?
-            vscr[1] = now
-            v = virtual_screen()
-            if v != vscr[0]:
-                vscr[0] = v
-                tcv.config(width=v[2], height=v[3])
-                troot.geometry(f"{v[2]}x{v[3]}+{v[0]}+{v[1]}")
-                tcv.delete("all")
-                drawn.clear()
-        if drawn or stick.has_trail:
-            draw_trail()
+        stick.render(cv, ox, oy)
         # HWND_TOPMOST, SWP_NOSIZE | SWP_NOACTIVATE
         user32.SetWindowPos(hwnd, -1, ox, oy, 0, 0, 0x0001 | 0x0010)
 
@@ -1973,7 +1771,7 @@ def gallery_demos():
         ("Right-click: kick", kick, {}),
         ("Scroll: climb up / fire-pole down", climb, {"pole_max": 15.0}),
         ("Idle: bored, sits, naps", idle, {"idle_speed": 2.5}),
-        ("Text (I-beam): giant pencil", at(10, 0, shape="ibeam"), {}),
+        ("Text (I-beam): orange I-beam", at(10, 0, shape="ibeam"), {}),
         ("Link (hand): pointing!", at(12, -6, shape="hand"), {}),
         ("Busy: hamster wheel", at(0, -8, shape="wait"), {}),
         ("App starting: warm-up", at(-8, -10, shape="appstarting"), {}),

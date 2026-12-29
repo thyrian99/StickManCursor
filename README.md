@@ -19,7 +19,7 @@ Options: `--scale 1.6` (bigger guy), `--keep-pointer` (don't swap the system poi
 | You | He |
 |---|---|
 | move | runs that way, carrying the pointer like a torch (speed lines + dust when fast) |
-| move *very* fast | speedster sprint: leans in, arms pumping, lightning crackling off his head; twice as fast and he leaves fading afterimages and lightning strikes behind, each strike glowing on for a second |
+| move *very* fast | speedster sprint: leans in, arms pumping, legs a blur |
 | fling up/down | hangs on by one arm, legs flailing |
 | press & hold | winds up, fist cocked, shakes when fully charged |
 | release | leaps and slams it down: BAM! / WHAM! / POW! |
@@ -35,7 +35,7 @@ Options: `--scale 1.6` (bigger guy), `--keep-pointer` (don't swap the system poi
 | Ctrl+scroll up (zoom in) | mime-style: hauls in an invisible rope, hand over hand, one pull per notch (no dot) |
 | Ctrl+scroll down (zoom out) | panics and sprints straight at you, growing with each notch: AAAH! (no dot) |
 | idle | taps foot → sits → naps (zzz); startles awake when you move (no dot) |
-| text I-beam | scribbles with a giant pencil (no dot) |
+| text I-beam | steps aside: a plain orange I-beam marks the spot (no dot) |
 | link hand | hops and points, "!" |
 | busy | runs in a hamster wheel (no dot) |
 | app starting | jumping jacks |
