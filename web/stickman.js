@@ -24,13 +24,10 @@
 
   // ---------------------------------------------------------------- palette
   const ORANGE = '#ff7a1a', DARK = '#3a1a05', YELLOW = '#ffd23f', SWEAT = '#7fd3ff', RED = '#e8322b';
-  const PENCIL = '#f7c948', WOOD = '#f3d1a0', PINK = '#ff8fa3', WHEEL = '#ffd2a6', POLE = '#d6dbe1';
+  const WHEEL = '#ffd2a6', POLE = '#d6dbe1';
   const POLE_HI = '#ffffff', POLE_MARK = '#8d96a1', DUST = '#e9d6c4', BRASS = '#c08a3e', SPEED = '#ffb27a';
   const WATER = '#2f9be0', FOAM = '#c9f0ff';
-  // a lightning bolt, [across, along]: base at the head, tip pointing away
-  const BOLT_SHAPE = [[0.3, 0], [1, 0], [0.65, 0.45], [1, 0.45], [0.2, 1], [0.45, 0.55], [0.1, 0.55]];
-  const GHOST_LIFE = 0.5, GHOST_EVERY = 0.03, FLASH_SPEED = 1300;
-  const STRIKE_LIVE = 0.4, STRIKE_FADE = 1.0;   // a strike crackles, then its afterimage fades   // speedster: design units / second
+  const FLASH_SPEED = 1300;   // speedster: design units / second
 
   // bone lengths in design units (scaled to pixels at draw time)
   const HEAD_R = 5, TORSO = 14, UPPER = 9, FORE = 9, THIGH = 9, SHIN = 9;
@@ -47,15 +44,6 @@
   const uniform = (a, b) => a + Math.random() * (b - a);
   const choice = (arr) => arr[floor(Math.random() * arr.length)];
   const pmod = (a, b) => ((a % b) + b) % b;
-  function seeded(seed) {           // small deterministic PRNG, so the bolts flicker at a steady rate
-    let a = seed >>> 0;
-    return () => {
-      a = (a + 0x6d2b79f5) >>> 0;
-      let t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
 
   // two bones by absolute angle: 0 = straight down, + = toward facing
   function chain(root, a1, l1, a2, l2, f) {
@@ -88,13 +76,13 @@
 
   // cursor shape -> pose
   const SHAPE_STATE = {
-    ibeam: 'pencil', hand: 'point', no: 'nope', we: 'stretch_we', ns: 'stretch_ns', nwse: 'stretch_nwse',
+    ibeam: 'ibeam', hand: 'point', no: 'nope', we: 'stretch_we', ns: 'stretch_ns', nwse: 'stretch_nwse',
     nesw: 'stretch_nesw', sizeall: 'flex', help: 'huh', cross: 'aim', appstarting: 'jacks', wait: 'hamster',
   };
   // states where the precision dot is hidden: the figure alone marks the spot
-  const NO_DOT = new Set(['climb', 'slide', 'pencil', 'hamster', 'mime', 'panic', 'stand', 'tap', 'sit', 'sleep']);
+  const NO_DOT = new Set(['climb', 'slide', 'ibeam', 'hamster', 'mime', 'panic', 'stand', 'tap', 'sit', 'sleep']);
   const BACK_PROPS = new Set(['wheel', 'pole', 'nosign', 'cross']);
-  const MID_PROPS = new Set(['pencil']);   // drawn between the back arm and the rest of him
+  const SOLO_PROPS = new Set(['ibeam']);   // drawn instead of him
   const COMBO_DUR = { jab: 0.2, kick: 0.3, roundhouse: 0.55 };
   const COMBO_HIT = { jab: 0.35, kick: 0.4, roundhouse: 0.55 };
   // fire-pole hug in 3D around a vertical pole: [a = out from the pole toward him, b = to his right, y = down]
@@ -104,32 +92,6 @@
     k1: [2.5, 5, 19.5], f1: [-2.8, 1, 24], k2: [2.5, -5, 21], f2: [-2.8, -1, 26],
   };
   const RUN_ON = 110, RUN_OFF = 50, MIN_WINDUP = 0.12, SLAM_DUR = 0.42, KICK_DUR = 0.4, PHEW_DUR = 0.9;
-
-  // a jagged lightning bolt (design units, tip at 0,0, top h above) plus a couple of forks
-  function strikeShape(seed, h) {
-    const rnd = seeded(seed);
-    const n = 8, main = [];
-    for (let i = 0; i <= n; i++) {
-      const k = i / n;
-      const jag = i === n ? 0 : (rnd() * 2 - 1) * h * 0.09 * (0.4 + 0.6 * (1 - k));
-      main.push([jag, -h * (1 - k)]);
-    }
-    const starts = [2, 3, 4, 5];
-    const forks = [];
-    for (let j = 0; j < 2; j++) {
-      const i = starts.splice(floor(rnd() * starts.length), 1)[0];
-      let [x, y] = main[i];
-      const d = rnd() < 0.5 ? -1 : 1;
-      const fork = [[x, y]];
-      for (let m = 0; m < 3; m++) {
-        x += d * h * (0.05 + rnd() * 0.03);
-        y += h * (0.06 + rnd() * 0.04);
-        fork.push([x, y]);
-      }
-      forks.push(fork);
-    }
-    return [main, forks];
-  }
 
   // ---------------------------------------------------------------- the little guy
   class Stick {
@@ -190,9 +152,7 @@
       this.approach = 0;
       this.mime = this.mimeTarget = 0;
       this.kscale = 1;
-      this.flash = false;               // top speed: lightning on his head
-      this.trail = false;               // twice that: leave afterimages and lightning strikes
-      this.ghosts = [];                 // afterimages left behind at top speed
+      this.flash = false;               // top speed: the speedster sprint
     }
 
     get hideDot() { return NO_DOT.has(this.state); }
@@ -368,15 +328,7 @@
         }
       }
 
-      // top speed: lightning on his head, afterimages left behind
-      this.flash = this.state === 'run' && this.speed > FLASH_SPEED * (this.flash ? 0.7 : 1);
-      this.trail = this.flash && this.speed > 2 * FLASH_SPEED * (this.trail ? 0.85 : 1);
-      if (this.trail && this.every('ghost', GHOST_EVERY)) {
-        const copy = {};
-        for (const n in this.pts) copy[n] = this.pts[n].slice();
-        this.ghosts.push({ t, x, y, shift: this.shift.slice(), pts: copy });
-      }
-      this.ghosts = this.ghosts.filter((g) => t - g.t < GHOST_LIFE).slice(-24);
+      this.flash = this.state === 'run' && this.speed > FLASH_SPEED * (this.flash ? 0.7 : 1);   // top speed
 
       for (const p of this.particles) {
         p.age += dt;
@@ -480,12 +432,8 @@
         const th = 0.35 + 0.95 * sin(ph);
         return chain(hip, th, THIGH, th - (0.2 + 1.2 * max(0, cos(ph))), SHIN, f);
       };
-      if (this.trail && this.every('strike', 0.08) && Math.random() < 0.65) {   // lightning strikes behind
-        this.spawn('strike', this.abs([hip[0] - f * uniform(12, 30), 32]), [0, 0], STRIKE_LIVE + STRIKE_FADE,
-          { h: uniform(70, 95), seed: floor(Math.random() * 2 ** 30) });
-      }
       return [mk(hip, neck, sh, head, arm(p + PI), arm(p), leg(p), leg(p + PI)), 'strain', 45,
-        [['speed', hip, f, 1], ['bolts', head, t]]];
+        [['speed', hip, f, 1]]];
     }
 
     pose_run() {                 // carrying the pointer like a torch
@@ -881,13 +829,8 @@
       return [pts, eyes, 40, [['pole_wrap', -42 - this.poleVis, th * 5, 46]]];   // sliding: grows at the top
     }
 
-    pose_pencil() {              // text I-beam: scribbling with a giant pencil
-      const t = this.t, f = this.f;
-      const u = rot(norm([-0.25 * f, -1]), sin(t * 16) * 0.06);
-      const hip = [-16 * f, 6 + sin(t * 2) * 0.3];
-      const [neck, sh, head] = body(hip, 0.05, f);
-      return [mk(hip, neck, sh, head, armIk(sh, mul(u, 8), f), armIk(sh, mul(u, 13), f),
-        chain(hip, 0.2, THIGH, 0.1, SHIN, f), chain(hip, -0.2, THIGH, -0.1, SHIN, f)), 'side', 18, [['pencil', u]]];
+    pose_ibeam() {               // text I-beam: a plain orange I-beam; he waits out of sight in his standing pose
+      return [this.pose_stand()[0], 'side', 18, [['ibeam']]];
     }
 
     pose_point() {               // link hand: hopping, pointing, very excited
@@ -1065,16 +1008,12 @@
           circle([0, 0], 2, WHEEL, DARK);
         } else if (kind === 'pole') {
           drawPole(pr[1], pr[2], pr[3]);
-        } else if (kind === 'pencil') {
-          const u = pr[1];
-          const n = [-u[1], u[0]];
-          const tip = [0, 0], wood = mul(u, 4.5), top = mul(u, 26), rub = mul(u, 22.5);
-          line(wood, top, W * 2 + 2, DARK);
-          line(wood, rub, W * 2, PENCIL);
-          line(rub, top, W * 2, PINK);
-          poly([P(tip), P(add(wood, mul(n, 2.2))), P(add(wood, mul(n, -2.2)))], WOOD, DARK, max(1, s * 0.8));
-          const g = mul(u, 1.8);
-          poly([P(tip), P(add(g, mul(n, 0.9))), P(add(g, mul(n, -0.9)))], DARK, DARK);
+        } else if (kind === 'ibeam') {                      // centred on the pointer itself, never nudged off a wall
+          const w = max(2, 1.6 * s);
+          const bars = [[[0, -9], [0, 9]], [[-3, -9], [3, -9]], [[-3, 9], [3, 9]]];
+          for (const [width, col] of [[w + (OW - W), DARK], [w, ORANGE]]) {
+            for (const [a, b] of bars) seg([hx + a[0] * s, hy + a[1] * s], [hx + b[0] * s, hy + b[1] * s], width, col);
+          }
         } else if (kind === 'nosign') {
           circle([0, 0], 7, null, DARK, 2.2 * s + 2);
           line([-4.9, -4.9], [4.9, 4.9], 2.2 * s + 2, DARK);
@@ -1146,17 +1085,6 @@
           }
           smoothLine(pts, max(2, 1.6 * s) + 2, DARK);
           smoothLine(pts, max(2, 1.6 * s), SPEED);
-        } else if (kind === 'bolts') {                     // tiny lightning bolts crackling off his head
-          const head = pr[1], rnd = seeded(floor(pr[2] * 18));   // re-rolls ~18 times a second: flicker
-          for (const i of [-1, 0, 1]) {
-            if (rnd() < 0.25) continue;
-            const a = -PI / 2 + i * 1.05 + (rnd() - 0.5) * 0.6;
-            const u = [cos(a), sin(a)], n = [-u[1], u[0]];
-            const base = add(head, mul(u, HEAD_R + 0.4));
-            const k = 0.85 + rnd() * 0.3;
-            poly(BOLT_SHAPE.map(([across, along]) => P(add(base, add(mul(u, along * 5.5 * k), mul(n, (across - 0.55) * 3.2 * k))))),
-              YELLOW, DARK, max(1, 0.5 * s));
-          }
         } else if (kind === 'spark') {
           const c = pr[1], t = pr[2];
           for (let i = 0; i < 4; i++) {
@@ -1167,53 +1095,6 @@
         }
       };
 
-      // afterimages of where he just was, oldest first
-      const segsAll = [['hip', 'neck'], ['sh', 'e2'], ['e2', 'h2'], ['hip', 'k2'], ['k2', 'f2'], ['hip', 'k1'], ['k1', 'f1'], ['sh', 'e1'], ['e1', 'h1']];
-      for (const g of this.ghosts) {
-        const u = clamp((this.t - g.t) / GHOST_LIFE, 0, 1);
-        const GP = (q) => [g.x + (q[0] + g.shift[0]) * s, g.y + (q[1] + g.shift[1]) * s];
-        ctx.globalAlpha = 0.55 * (1 - u);
-        for (const [a, b] of segsAll) seg(GP(g.pts[a]), GP(g.pts[b]), W * (1 - 0.35 * u), ORANGE);
-        const hq = GP(g.pts.head);
-        oval(hq[0], hq[1], HEAD_R * s * (1 - 0.15 * u), HEAD_R * s * (1 - 0.15 * u), ORANGE, null);
-      }
-      ctx.globalAlpha = 1;
-
-      // lightning strikes hitting the ground behind him
-      for (const q of this.particles) {
-        if (q.k !== 'strike') continue;
-        const fading = q.age >= STRIKE_LIVE;
-        if (!fading && floor(q.age * 30) % 3 === 2) continue;           // strobe
-        const [main, forks] = strikeShape(q.seed, q.h);
-        const u = fading ? min(1, (q.age - STRIKE_LIVE) / STRIKE_FADE) : 0;
-        const w = max(3.2, 2.1 * s) * (1 - 0.4 * u);
-        const path = (pts, width, col) => {
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'miter';
-          ctx.lineWidth = width;
-          ctx.strokeStyle = col;
-          ctx.beginPath();
-          pts.forEach(([px, py], i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, q.x + px * s, q.y + py * s));
-          ctx.stroke();
-        };
-        ctx.globalAlpha = fading ? 0.75 * (1 - u) : 1;                    // afterimage: a golden glow fading away
-        for (const [pts, kw] of [[main, 1]].concat(forks.map((fk) => [fk, 0.55]))) {
-          path(pts, w * kw + 2.5, fading ? '#e0a400' : DARK);
-          path(pts, w * kw, YELLOW);
-        }
-        if (!fading) path(main, max(1, w * 0.35), '#fff');
-        ctx.globalAlpha = 1;
-        ctx.lineJoin = 'round';
-        if (q.age < 0.14) {                // flash where it hits the ground
-          for (const a of [-2.8, -2.2, -1.57, -0.94, -0.35]) {
-            const d = [cos(a), sin(a)];
-            const a1 = [q.x + d[0] * 2.5 * s, q.y + d[1] * 2.5 * s], a2 = [q.x + d[0] * 8 * s, q.y + d[1] * 8 * s];
-            seg(a1, a2, w * 0.7 + 2, DARK);
-            seg(a1, a2, w * 0.7, YELLOW);
-          }
-        }
-      }
-
       for (const pr of this.props) if (BACK_PROPS.has(pr[0])) prop(pr);
 
       // figure: all outlines first, then all fills, so each layer reads as one silhouette
@@ -1222,7 +1103,9 @@
       const limbs = [['sh', 'e2'], ['e2', 'h2'], ['hip', 'k2'], ['k2', 'f2'], ['hip', 'k1'], ['k1', 'f1'], ['sh', 'e1'], ['e1', 'h1']];
       const hc = P(p.head);
       const r = HEAD_R * s * this.kscale, o = (OW - W) / 2;
+      const solo = this.props.some((pr) => SOLO_PROPS.has(pr[0]));
       const figure = (segs, head) => {
+        if (solo) return;
         for (const [a, b] of segs) line(a, b, OW, DARK);
         if (head) oval(hc[0], hc[1], r + o, r + o, DARK, null);
         for (const [a, b] of segs) line(a, b, W, ORANGE);
@@ -1234,13 +1117,7 @@
       const pairs = (list) => list.map(([a, b]) => [p[a], p[b]]);
 
       const wrap = this.props.find((pr) => pr[0] === 'pole_wrap');
-      const mid = this.props.filter((pr) => MID_PROPS.has(pr[0]));
-      if (mid.length) {                // back arm, then the prop over its hand, then the rest of him
-        const backArm = [['sh', 'e2'], ['e2', 'h2']];
-        figure(pairs(backArm), false);
-        for (const pr of mid) prop(pr);
-        figure(pairs(core.concat(limbs.slice(2))), true);
-      } else if (wrap && this.slideZ) {  // split every bone where it passes the pole
+      if (wrap && this.slideZ) {  // split every bone where it passes the pole
         const z = this.slideZ;
         const back = [], front = [];
         for (const [a, b] of core.concat(limbs)) {
@@ -1269,7 +1146,7 @@
       }
 
       for (const pr of this.props) {
-        if (!BACK_PROPS.has(pr[0]) && !MID_PROPS.has(pr[0]) && pr[0] !== 'pole_wrap') prop(pr);
+        if (!BACK_PROPS.has(pr[0]) && pr[0] !== 'pole_wrap') prop(pr);
       }
 
       for (const q of this.particles) {
